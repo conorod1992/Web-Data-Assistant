@@ -10,6 +10,7 @@
   },
   "devDependencies": {
     "@playwright/test": "1.63.0",
+    "axe-core": "4.14.1",
     "esbuild": "0.28.2",
     "istanbul-lib-coverage": "3.2.2",
     "istanbul-lib-instrument": "6.0.3",

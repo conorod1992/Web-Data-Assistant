@@ -8,13 +8,15 @@ import { sources } from "./sources.js";
 import { jsonView } from "./json.js";
 import { pageView } from "./page.js";
 import { preview } from "./preview.js";
+import { Setup } from "./setup.js";
+import { guide } from "./guide.js";
 
 const domain = "web_data_assistant/";
 const titles = {
   edit: "Edit source",
   duplicate: "Duplicate source",
   create: "Add source",
-  repair: "Repair sensor",
+  repair: "Fix reading",
   import: "Import source",
 };
 const actions = {
@@ -32,6 +34,44 @@ class WebDataAssistantPanel extends LitElement {
   draft = null;
   generation = 0;
   recipeRevision = 0;
+  warnBeforeLeaving = (event) => {
+    if (this.dirty) event.preventDefault();
+  };
+  // HA handles sidebar links inside the page, without firing beforeunload.
+  // Leave new-tab clicks, non-navigation controls and other panels alone.
+  warnBeforeSidebar = (event) => {
+    if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    const path = event.composedPath();
+    if (!path.some((node) => node.localName === "ha-sidebar")) return;
+    const link = path.find((node) => node.localName === "a");
+    if (link?.href && link.target !== "_blank" && !this.canLeave()) {
+      event.preventDefault();
+      event.stopPropagation();
+    }
+  };
+  get dirty() {
+    const d = this.draft;
+    return d && !d.guide?.example && (d.dirty || (!d.guide && d.snapshot() !== d.initial));
+  }
+  canLeave() {
+    return !this.dirty || confirm("Discard your unsaved changes?");
+  }
+  leave() {
+    if (this.canLeave()) this.transition(null);
+  }
+  begin(step = 0) {
+    this.transition("create");
+    this.draft.guide = new Setup(this, this.draft, step);
+  }
+  showProblem() {
+    this.updateComplete.then(() => {
+      const notice = this.renderRoot.querySelector('[role="alert"]');
+      if (!notice) return;
+      notice.tabIndex = -1;
+      notice.focus({ preventScroll: true });
+      notice.scrollIntoView({ block: "center" });
+    });
+  }
   listRequest = 0;
   get hass() {
     return this._hass;
@@ -47,12 +87,16 @@ class WebDataAssistantPanel extends LitElement {
 
   connectedCallback() {
     super.connectedCallback();
+    window.addEventListener("beforeunload", this.warnBeforeLeaving);
+    window.addEventListener("click", this.warnBeforeSidebar, true);
     if (this.hass) this.loadSources();
     this.timer = setInterval(() => {
       if (!this.draft && !this.busy && !this.loadingList && !document.hidden) this.loadSources();
     }, 15000);
   }
   disconnectedCallback() {
+    window.removeEventListener("beforeunload", this.warnBeforeLeaving);
+    window.removeEventListener("click", this.warnBeforeSidebar, true);
     clearInterval(this.timer);
     this.generation++;
     this.listRequest++;
@@ -72,6 +116,11 @@ class WebDataAssistantPanel extends LitElement {
       if (id === this.listRequest) {
         this.items = data.sources;
         this.listError = "";
+        if (this.focusCompletion) {
+          this.focusCompletion = false;
+          this.requestUpdate();
+          this.top();
+        }
       }
     } catch (e) {
       if (id === this.listRequest) this.listError = e.message || "Unable to load sources.";
@@ -86,7 +135,9 @@ class WebDataAssistantPanel extends LitElement {
   top() {
     this.updateComplete.then(() => {
       this.scrollTop = 0;
-      const title = this.renderRoot.querySelector("h1");
+      const title =
+        this.renderRoot.querySelector(".guide h2, .completion h2") ||
+        this.renderRoot.querySelector("h1");
       title?.focus({ preventScroll: true });
       this.scrollIntoView({ block: "start" });
     });
@@ -96,6 +147,9 @@ class WebDataAssistantPanel extends LitElement {
     const next = mode ? new Draft(mode, config, issue) : null;
     this.generation++;
     this.draft = next;
+    this.created = null;
+    this.focusCompletion = false;
+    this.menu = null;
     this.listRequest++;
     this.loadingList = false;
     this.share(null);
@@ -117,7 +171,13 @@ class WebDataAssistantPanel extends LitElement {
       const config = await this.hass.callWS({ type: domain + "get_source", entry_id: source.entry_id });
       if (token !== this.generation) return;
       if (config.entry_id !== source.entry_id) throw Error("Source changed. Reload the list.");
-      this.transition(mode, config, issue);
+      if (mode === "append") {
+        this.transition("edit", config);
+        const d = this.draft;
+        d.resetResults();
+        d.append = true;
+        d.guide = new Setup(this, d, 1);
+      } else this.transition(mode, config, issue);
     } catch (e) {
       if (token === this.generation) {
         this.busy = null;
@@ -225,6 +285,10 @@ class WebDataAssistantPanel extends LitElement {
     this.requestUpdate();
   }
   requestChanged(d) {
+    if (d.guide) {
+      d.guide.changed = true;
+      d.guide.missing = false;
+    }
     d.seq++;
     d.loading = false;
     d.error = d.status = d.requestError = "";
@@ -246,7 +310,9 @@ class WebDataAssistantPanel extends LitElement {
           ? "Loaded the source. Showing the first 250 selectable JSON values."
           : "Loaded " + result.values.length + " selectable JSON values.";
     } catch (e) {
-      if (id === d.seq) d.error = e.message || "Unable to load JSON. Check your connection.";
+      if (id === d.seq) {
+        d.error = e.message || "Unable to load JSON. Check your connection.";
+      }
     } finally {
       if (id === d.seq) {
         d.loading = false;
@@ -290,6 +356,10 @@ class WebDataAssistantPanel extends LitElement {
       if (d.mode === "repair" && result.source)
         this.items = this.items.map((s) => (s.entry_id === d.target ? result.source : s));
       this.transition(null);
+      if (d.guide) {
+        this.created = d.target || result.entry_id;
+        this.focusCompletion = true;
+      }
       this.message =
         (d.mode === "repair"
           ? "Repaired " + d.issue.name
@@ -326,7 +396,7 @@ class WebDataAssistantPanel extends LitElement {
         ${
           d.mode === "edit"
             ? html`
-                ${check("Save without live verification", d.unverified, (v) => {
+                ${check("Save now and reconnect later", d.unverified, (v) => {
                   d.unverified = v;
                   this.touch();
                 })}
@@ -337,7 +407,7 @@ class WebDataAssistantPanel extends LitElement {
         ${d.sample ? status(Object.keys(d.sample.errors).length ? "Check the highlighted readings above." : "Readings verified. See the samples above.") : nothing}
         ${error(d.saveError || invalid)}
         <div class="savebar">
-          <button @click=${() => this.transition(null)}>
+          <button @click=${() => this.leave()}>
             ${d.mode === "edit" ? "Cancel edit" : repair ? "Cancel repair" : "Cancel"}
           </button>
           ${repair ? nothing : html`<button ?disabled=${!canSave || d.testing || d.loading} @click=${() => this.test(d)}>${d.testing ? "Testing…" : "Test readings"}</button>`}
@@ -355,15 +425,22 @@ class WebDataAssistantPanel extends LitElement {
 
   render() {
     const d = this.draft;
-    return html`<main class=${d ? "edit" : "list"}>
+    return html`<main
+      class=${d?.guide ? "edit guided" : d ? "edit" : "list"}
+      @input=${(e) => {
+        if (d && e.target.type !== "search") d.dirty = true;
+      }}
+    >
       <header class="bar">
         <div class="brand">
           <ha-menu-button .hass=${this.hass} .narrow=${this.narrow}></ha-menu-button>
-          <h1 tabindex="-1">${d ? titles[d.mode] : "Web Data Assistant"}</h1>
+          <h1 tabindex="-1">
+            ${d?.guide ? "Add a web sensor" : d ? titles[d.mode] : "Web Data Assistant"}
+          </h1>
         </div>
-        ${d ? html`<button ?disabled=${d.saving} @click=${() => this.transition(null)}>← Sources</button>` : nothing}
+        ${d ? html`<button ?disabled=${d.saving} @click=${() => this.leave()}>← Sources</button>` : nothing}
       </header>
-      ${d ? keyed(d, this.editor(d)) : sources(this)}
+      ${d ? keyed(d, d.guide ? guide(this, d) : this.editor(d)) : sources(this)}
     </main>`;
   }
 }

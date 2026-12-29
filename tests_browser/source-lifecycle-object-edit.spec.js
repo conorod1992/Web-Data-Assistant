@@ -88,7 +88,7 @@ test("editing a structured root-object source preserves object mode and nested a
   const card = shadow.locator(".source-card").filter({ hasText: "Structured Weather" });
   await card.getByRole("button", { name: "Edit" }).click();
 
-  const objectMode = shadow.getByRole("button", { name: /Import object as attributes/i });
+  const objectMode = shadow.getByRole("button", { name: /Keep a complete group of data/i });
   await expect(objectMode).toHaveClass(/active/);
   await expect(shadow.getByText("current", { exact: true })).toBeVisible();
   await expect(shadow.getByText("alerts", { exact: true })).toBeVisible();

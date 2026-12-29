@@ -1,3 +1,4 @@
+const { openEditor } = require("./fixtures");
 const { test, expect, PANEL_SCRIPT } = require("./fixtures");
 
 test("panel remains usable without horizontal overflow on a narrow viewport", async ({ page }) => {
@@ -16,10 +17,10 @@ test("panel remains usable without horizontal overflow on a narrow viewport", as
 
   const shadow = page.locator("web-data-assistant-panel").locator(":scope");
   await expect(shadow.getByRole("heading", { name: "Web Data Assistant", exact: true })).toBeVisible();
-  await shadow.getByRole("button", { name: "Add source" }).click();
+  await openEditor(shadow);
   await expect(shadow.getByLabel("Source name")).toBeVisible();
-  await expect(shadow.getByLabel("URL", { exact: true })).toBeVisible();
-  await expect(shadow.getByRole("button", { name: "Load JSON" })).toBeVisible();
+  await expect(shadow.getByLabel("Website address", { exact: true })).toBeVisible();
+  await expect(shadow.getByRole("button", { name: "Show readings" })).toBeVisible();
 
   const metrics = await page.locator("web-data-assistant-panel").evaluate((panel) => {
     const pageNode = panel.shadowRoot.querySelector("main");

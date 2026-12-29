@@ -1,3 +1,4 @@
+const { openEditor } = require("./fixtures");
 const fs = require("node:fs");
 const path = require("node:path");
 const { test, expect, FRONTEND } = require("./fixtures");
@@ -67,10 +68,10 @@ async function mount(page, { existing = false } = {}) {
 }
 
 async function chooseReading(panel) {
-  await panel.getByRole("button", { name: "Add source" }).click();
+  await openEditor(panel);
   await panel.getByRole("button", { name: /Web page/ }).click();
   await panel.getByLabel("Source name", { exact: true }).fill("Weather");
-  await panel.getByLabel("URL", { exact: true }).fill("https://example.test/weather");
+  await panel.getByLabel("Website address", { exact: true }).fill("https://example.test/weather");
   await panel.getByLabel("Current text or value", { exact: true }).fill("14°C");
   await panel.getByRole("button", { name: "Find matches", exact: true }).click();
   await expect(panel.getByRole("heading", { name: "Add this value as a sensor" })).toBeVisible();
@@ -78,7 +79,7 @@ async function chooseReading(panel) {
 
 async function openOptions(panel) {
   const picker = panel.locator("wda-selector-options");
-  await picker.getByText("Advanced selector options", { exact: true }).click();
+  await picker.getByText("Change how this value is found", { exact: true }).click();
   return picker;
 }
 
@@ -174,7 +175,7 @@ test("a late test cannot modify a different source after switching modes", async
 
 test("Repair uses the same advanced picker and preserves the entity key", async ({ page }) => {
   const { panel, errors } = await mount(page, { existing: true });
-  await panel.getByRole("button", { name: "Repair", exact: true }).click();
+  await panel.getByRole("button", { name: "Fix reading", exact: true }).click();
   await panel.getByLabel("Current text or value", { exact: true }).fill("14°C");
   await panel.getByRole("button", { name: "Find matches", exact: true }).click();
   const picker = await openOptions(panel);
@@ -188,6 +189,7 @@ test("Repair uses the same advanced picker and preserves the entity key", async 
 for (const action of ["Edit", "Duplicate"]) {
   test(`${action} retains existing guard and attribute extraction`, async ({ page }) => {
     const { panel, errors } = await mount(page, { existing: true });
+    if (action === "Duplicate") await panel.getByRole("button", { name: "More actions" }).click();
     await panel.getByRole("button", { name: action, exact: true }).click();
     await panel.getByRole("button", { name: action === "Edit" ? "Save changes" : "Create copy", exact: true }).click();
     const message = await lastMessage(page, action === "Edit" ? "update_source" : "create_source");

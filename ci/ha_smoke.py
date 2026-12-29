@@ -26,6 +26,7 @@ COMPONENTS = Path(
 
 class Weather(BaseHTTPRequestHandler):
     offline = False
+    places_requested = False
 
     def do_GET(self):
         if self.path.endswith("/expired"):
@@ -45,6 +46,18 @@ class Weather(BaseHTTPRequestHandler):
         self.send_response(503 if self.offline else 200)
         self.send_header("Content-Type", "application/json")
         self.end_headers()
+        if self.path == "/places" and not self.offline:
+            places = [
+                {"name": "Dublin", "temperature": "21 °C"},
+                {"name": "Cork", "temperature": "12 °C"},
+            ]
+            # Only the preview puts Dublin first. A positional selection would
+            # silently read Cork during the verification and live sensor checks.
+            if Weather.places_requested:
+                places.reverse()
+            Weather.places_requested = True
+            self.wfile.write(json.dumps({"places": places}).encode())
+            return
         if not self.offline:
             self.wfile.write(
                 json.dumps(
@@ -226,6 +239,11 @@ async def check_setup(hass, url, port):
             if mode == "json_values":
                 retry = await submit(path, {"url": url + "/expired"}, "source")
                 assert retry["errors"] == {"base": "unauthorized"}
+            if mode == "json_full":
+                options = await submit(path, {"url": target, "connection_options": True}, "connection")
+                assert {field["name"] for field in options["data_schema"]} == {
+                    "url", "method", "headers", "payload", "verify_ssl"
+                }
             await submit(path, {"url": target}, "scrape_search" if page else "json_mode")
             if page:
                 await submit(path, {"search_text": "  £12.99  "}, "scrape_value")

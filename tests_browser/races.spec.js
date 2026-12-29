@@ -79,15 +79,15 @@ for (const failed of [false, true]) {
     async ({ page }) => {
       const panel = await mount(page, { replies: { preview_json: delay, search_html: delay } });
       await start(panel);
-      await button(panel, "Load JSON").click();
+      await button(panel, "Show readings").click();
       await panel.evaluate((p) => p.loadJSON(p.draft));
-      await field(panel, "URL").fill("https://example.test/other");
+      await field(panel, "Website address").fill("https://example.test/other");
       await release(page, "preview_json", { values: [] }, failed);
       await expect(panel.getByText(/Loaded 0/)).toHaveCount(0);
       await button(panel, "Web page").click();
       await field(panel, "Current text or value").fill("price");
       await button(panel, "Find matches").click();
-      await field(panel, "URL").fill("https://example.test/changed");
+      await field(panel, "Website address").fill("https://example.test/changed");
       await release(page, "search_html", { matches: [{ selector: "p", text: "obsolete" }] }, failed);
       await expect(panel.getByText(/obsolete/)).toHaveCount(0);
       expect(await calls(page, "preview_json")).toHaveLength(1);
@@ -120,7 +120,7 @@ for (const failed of [false, true]) {
     async ({ page }) => {
       const panel = await mount(page, { replies: { preview_value: delay } });
       await button(firstCard(panel), "Edit").click();
-      await button(panel, "Load JSON").click();
+      await button(panel, "Show readings").click();
       await page.waitForFunction(() => window.pending.preview_value != null);
       await page.evaluate(() => (window.replies.preview_value = { preview: "99" }));
       await field(panel, "Unit (optional)").fill("°F");
@@ -145,10 +145,10 @@ test("request failures without a server message still show useful recovery advic
   await button(firstCard(panel), "Refresh now").click();
   await expect(panel.getByRole("alert")).toContainText("Action failed");
   await button(firstCard(panel), "Edit").click();
-  await button(panel, "Load JSON").click();
+  await button(panel, "Show readings").click();
   await expect(panel.getByText(/Unable to load JSON/)).toBeVisible();
   await page.evaluate(() => delete window.replies.preview_json);
-  await button(panel, "Load JSON").click();
+  await button(panel, "Show readings").click();
   await expect(panel.locator(".value-error")).toContainText("Test the reading");
   await button(panel, "Test readings").click();
   await expect(panel.locator(".save [role=alert]")).toContainText("Unable to test");
@@ -168,7 +168,7 @@ test("navigation during save clears credentials and prevents updating a reopened
     document.body.append(p);
   });
   await release(page, "update_source", {});
-  await expect(button(panel, "Add source")).toBeEnabled();
+  await expect(button(panel, "Add a web sensor")).toBeEnabled();
   await expect(panel.getByText(/Updated Saved station/)).toHaveCount(0);
   expect(await panel.evaluate((p) => p.draft)).toBeNull();
 });
@@ -211,7 +211,7 @@ test("an invalidated selector error is discarded after changing its attribute", 
   const panel = await mount(page, { replies: { test_html_selector: delay } });
   await start(panel);
   await button(panel, "Web page").click();
-  await panel.getByText("Advanced selector options").click();
+  await panel.getByText("Change how this value is found").click();
   await panel.locator("#custom-selector").fill("p");
   await button(panel, "Test selector").click();
   await panel.locator("#custom-attribute").fill("title");

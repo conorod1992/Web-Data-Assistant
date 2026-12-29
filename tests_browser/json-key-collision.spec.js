@@ -1,3 +1,4 @@
+const { openEditor } = require("./fixtures");
 const { test, expect, PANEL_SCRIPT } = require("./fixtures");
 
 test("different JSON paths that slugify alike receive unique entity keys", async ({ page }) => {
@@ -28,10 +29,10 @@ test("different JSON paths that slugify alike receive unique entity keys", async
   });
 
   const shadow = page.locator("web-data-assistant-panel").locator(":scope");
-  await shadow.getByRole("button", { name: "Add source" }).click();
+  await openEditor(shadow);
   await shadow.getByLabel("Source name").fill("Collision Test");
-  await shadow.getByLabel("URL", { exact: true }).fill("https://example.test/data.json");
-  await shadow.getByRole("button", { name: "Load JSON" }).click();
+  await shadow.getByLabel("Website address", { exact: true }).fill("https://example.test/data.json");
+  await shadow.getByRole("button", { name: "Show readings" }).click();
   await shadow.locator(".json-row").filter({ hasText: "a-b" }).locator("input[type=checkbox]").check();
   await shadow.locator(".json-row").filter({ hasText: "a_b" }).locator("input[type=checkbox]").check();
   await shadow.getByRole("button", { name: "Create in Home Assistant" }).click();

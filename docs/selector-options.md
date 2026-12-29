@@ -1,18 +1,18 @@
 # Choosing a web page selector
 
-Use **Open page** to inspect the site in another tab. Enter the current reading in **Current text or value**, then choose **Find matches**. Select the match whose context identifies the right reading. The stored selector continues to work when the text changes.
+Choose **Add a web sensor → Full editor → Web page**. Use **Open page** to inspect the site in another tab. Enter the current reading in **Current text or value**, then choose **Find matches**. Select the match whose context identifies the right reading. The stored selector continues to work when the text changes.
 
 ## Which elements does HA read?
 
 HA parses the original HTTP response. Text search ignores scripts, styles, templates and other hidden document sections. It normalises whitespace and looks for the smallest matching element, including text split across tags. It stops after 50 results.
 
-If a browser displays text that is absent from the returned HTML, try **Find embedded data**. This can extract `application/json` or `application/ld+json` scripts and selected attributes such as `href`, `src`, `content`, `datetime` or `value`. Password and hidden inputs are omitted from automatic input discovery. Check the actual selected value before saving it. A link can contain private information.
+If a browser displays text that is absent from the returned HTML, try **Look for hidden data**. This can extract `application/json` or `application/ld+json` scripts and selected attributes such as `href`, `src`, `content`, `datetime` or `value`. Password and hidden inputs are omitted from automatic input discovery. Check the actual selected value before saving it. A link can contain private information.
 
 For JSON arrays in script blocks, **Use an embedded list** lets you select items by content. For example, when a result has the path `/offers/0/price`, choose `/offers` for the array and `/price` for the return field. Use **Exactly one** with a filter on `/name` to follow the same offer across reordering. The script’s own selector and index still identify the block.
 
 ## Choosing a locator
 
-The recommendation is selected automatically. Open **Advanced selector options** for up to five verified alternatives. Each targets the same element in the sample. Changing the recommendation keeps the reading name, unit and type.
+The recommendation is selected automatically. Open **Change how this value is found** for up to five verified alternatives. Each targets the same element in the sample. Changing the recommendation keeps the reading name, unit and type.
 
 | Rating | Meaning |
 | --- | --- |
@@ -47,4 +47,4 @@ Testing leaves the applied selection intact until you accept a result. Changing 
 
 Existing selectors keep their saved behaviour. A legacy selector with no count check remains flexible. New panel selections with a known match count default to Strict. You can change the setting before adding a reading or while editing a saved one.
 
-**Repair** replaces a single broken selector, preserves the entity key and any stored HTML attribute, and checks the replacement against a fresh response. Choose Flexible during Repair if the match count is expected to change. **Edit** also handles lists and embedded readings, lets you update the stored selector directly and can save a structurally valid change while the source is offline. See [source management](../README.md#managing-and-troubleshooting-sources).
+**Fix reading** replaces a single broken selector, preserves the entity key and any stored HTML attribute, and checks the replacement against a fresh response. Choose Flexible when fixing a reading if the match count is expected to change. **Edit** also handles lists and embedded readings, lets you update the stored selector directly and can save a structurally valid change while the source is offline. See [source management](../README.md#managing-and-troubleshooting-sources).

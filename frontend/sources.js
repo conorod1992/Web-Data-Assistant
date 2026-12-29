@@ -1,5 +1,6 @@
 import { html, nothing } from "lit";
 import { repeat } from "lit/directives/repeat.js";
+import { advice, nextCheck, timeLabel } from "./guidance.js";
 import { error, status } from "./controls.js";
 
 function health(p, s) {
@@ -13,16 +14,19 @@ function health(p, s) {
   const valid = values.some((v) => !["unknown", "unavailable"].includes(v.state));
   const retained = s.failure_mode === "keep_last" && !expired && (values.length ? valid : Boolean(last));
   let tone = "available",
-    label = "Available";
+    label = "Working";
   if (s.state !== "loaded") {
     tone = "unavailable";
     label = "Not loaded";
   } else if (!s.source_available) {
     tone = retained ? "retained" : "unavailable";
-    label = retained ? "Source unavailable · retained" : "Source unavailable";
+    label = retained ? "Offline · Last reading kept" : "Website unavailable";
   } else if (s.extraction_error_count) {
     tone = "degraded";
-    label = s.extraction_error_count + " extraction issue" + (s.extraction_error_count === 1 ? "" : "s");
+    label =
+      "Needs attention · " +
+      s.extraction_error_count +
+      (s.extraction_error_count === 1 ? " reading" : " readings");
   } else if (
     s.sensors?.length > values.length ||
     values.some((v) => ["unknown", "unavailable"].includes(v.state))
@@ -61,7 +65,18 @@ function sourceCard(p, s) {
     id = s.entry_id,
     busy = p.busy != null;
   const refresh = p.busy === id;
-  return html`<article class="card source-card stack">
+  const open = p.menu === id;
+  const next = nextCheck(s);
+  return html`<article
+    class="card source-card stack"
+    @keydown=${(e) => {
+      if (open && e.key === "Escape") {
+        e.currentTarget.querySelector(".more").focus();
+        p.menu = null;
+        p.requestUpdate();
+      }
+    }}
+  >
     <div class="head">
       <div>
         <h3>${s.title}</h3>
@@ -81,10 +96,13 @@ function sourceCard(p, s) {
     </div>
     ${s.sensors?.length ? html`<div class="readings">${s.sensors.map((sensor) => reading(p, sensor))}</div>` : nothing}
     <div class="meta">
-      <span>${s.source_type === "json" ? "JSON / API" : "Web page"}</span
+      <span>${s.source_type === "json" ? "Data link" : "Website"}</span
       ><span>${s.entity_count} sensor${s.entity_count === 1 ? "" : "s"}</span>
       <span>Every ${s.scan_interval} min</span
-      ><span>Last success: ${h.last ? new Date(h.last).toLocaleString() : "Never"}</span>
+      ><span title=${h.last ? new Date(h.last).toLocaleString() : ""}
+        >Last update · ${timeLabel(h.last)}</span
+      >
+      ${next ? html`<span>${next}</span>` : nothing}
     </div>
     ${
       !s.source_available
@@ -103,7 +121,15 @@ function sourceCard(p, s) {
                     "The sensors are unavailable until the source recovers."
               }
             </p>
-            ${s.source_error ? html`<p>${s.source_error}</p>` : nothing}
+            ${
+              s.source_error
+                ? html`<p>${advice(s.source_error)}</p>
+                    <details>
+                      <summary>Technical details</summary>
+                      <p>${s.source_error}</p>
+                    </details>`
+                : nothing
+            }
           </div>`
         : nothing
     }
@@ -116,14 +142,18 @@ function sourceCard(p, s) {
                 html`<div class="head">
                   <div>
                     <strong>${issue.name}</strong>
-                    <p>${issue.error}</p>
-                    <code>${issue.target}</code>
+                    <p>${advice(issue.error)}</p>
+                    <details>
+                      <summary>Technical details</summary>
+                      <p>${issue.error}</p>
+                      <code>${issue.target}</code>
+                    </details>
                   </div>
                   <button
                     ?disabled=${busy}
                     @click=${() => p.open(s, issue.repairable ? "repair" : "edit", issue.repairable ? issue : null)}
                   >
-                    ${issue.repairable ? "Repair" : "Use Edit"}
+                    ${issue.repairable ? "Fix reading" : "Use Edit"}
                   </button>
                 </div>`,
             )}
@@ -135,20 +165,41 @@ function sourceCard(p, s) {
         ${refresh ? "Refreshing…" : s.source_available ? "Refresh now" : "Try now"}
       </button>
       <button ?disabled=${busy} @click=${() => p.open(s, "edit")}>Edit</button>
-      <button class="quiet" ?disabled=${busy} @click=${() => p.open(s, "duplicate")}>Duplicate</button>
-      <button class="quiet" ?disabled=${busy} @click=${() => p.exportSource(s)}>Export</button>
-      <div class="spacer"></div>
       <button
-        class="quiet danger"
-        ?disabled=${busy}
+        class="more"
+        aria-label="More actions"
+        .title=${"More actions for " + s.title}
+        aria-expanded=${String(open)}
         @click=${() => {
-          p.deleting = id;
+          p.menu = open ? null : id;
           p.requestUpdate();
         }}
       >
-        Delete
+        •••
       </button>
     </div>
+    ${
+      open
+        ? html`<div class="more-actions">
+            <button class="quiet" ?disabled=${busy} @click=${() => p.open(s, "duplicate")}>
+              Duplicate
+            </button>
+            <button class="quiet" ?disabled=${busy} @click=${() => p.exportSource(s)}>Export</button>
+            <div class="spacer"></div>
+            <button
+              class="quiet danger"
+              ?disabled=${busy}
+              @click=${() => {
+                p.menu = null;
+                p.deleting = id;
+                p.requestUpdate();
+              }}
+            >
+              Delete
+            </button>
+          </div>`
+        : nothing
+    }
     ${
       p.deleting === id
         ? html`<div class="notice warning stack">
@@ -174,42 +225,79 @@ function sourceCard(p, s) {
   </article>`;
 }
 
+function completed(p) {
+  const source = p.items.find((s) => s.entry_id === p.created);
+  if (!source) return nothing;
+  return html`<section class="completion card stack">
+    <h2 tabindex="-1">Setup complete</h2>
+    <p>
+      Open a sensor to see it in Home Assistant. You can also use it on a dashboard or in an automation.
+    </p>
+    <div class="actions">
+      ${source.sensors.filter((s) => s.entity_id).map((s) => html`<button @click=${() => moreInfo(p, s.entity_id)}>View sensor · ${s.name}</button>`)}
+      <button ?disabled=${!!p.busy} @click=${() => p.open(source, "append")}>Add another reading</button>
+      <button
+        class="primary"
+        @click=${() => {
+          p.created = null;
+          p.message = "";
+          p.requestUpdate();
+        }}
+      >
+        Done
+      </button>
+    </div>
+  </section>`;
+}
+
 export function sources(p) {
   return html`<div class="head">
-      <h2>Configured sources</h2>
+      <h2>Web sensors</h2>
       <div class="actions">
+        <button ?disabled=${!!p.busy} @click=${() => p.begin(-1)}>Try an example</button>
         <button ?disabled=${!!p.busy} @click=${() => p.share("import")}>Import</button>
-        <button class="primary" ?disabled=${!!p.busy} @click=${() => p.transition("create")}>
-          Add source
-        </button>
+        <button class="primary" ?disabled=${!!p.busy} @click=${() => p.begin()}>Add a web sensor</button>
       </div>
     </div>
     ${error(p.listError)}${error(p.actionError)}${status(p.message)}
+    ${p.created ? completed(p) : nothing}
     ${
       p.sharing
         ? html`<section class="card stack">
-            <h3>${p.sharing === "import" ? "Import a source" : "Share this setup"}</h3>
-            <p>
-              The file contains names and extraction rules. The address, headers, body, credentials and
-              TLS settings are left out. Check names, selectors and filter values for private information
-              before sharing.
-            </p>
+            <h3>${p.sharing === "import" ? "Import a setup" : "Share this setup"}</h3>
+            ${
+              p.sharing === "import"
+                ? html`<p>
+                    Choose a Web Data Assistant file. You’ll review the readings and enter your own
+                    website address before anything is saved.
+                  </p>`
+                : html`<p>
+                    The file contains names and extraction rules. The address, headers, body, credentials
+                    and TLS settings are left out. Check names, selectors and filter values for private
+                    information before sharing.
+                  </p>`
+            }
             ${p.sharing === "import" ? html`<input aria-label="Recipe file" type="file" accept=".json,application/json" @change=${(e) => p.readFile(e.target.files[0])} />` : nothing}
-            <label class="field"
-              >Source recipe<textarea
-                rows="9"
-                spellcheck="false"
-                aria-label="Source recipe"
-                .value=${p.recipe}
-                ?readonly=${p.sharing !== "import"}
-                @input=${(e) => {
-                  p.recipeRevision++;
-                  p.recipe = e.target.value;
-                  p.shareError = "";
-                  p.requestUpdate();
-                }}
-              ></textarea>
-            </label>
+            <details ?open=${p.sharing === "export"}>
+              <summary>
+                ${p.sharing === "import" ? "Paste or inspect setup text" : "Review setup text"}
+              </summary>
+              <label class="field"
+                >Source recipe<textarea
+                  rows="9"
+                  spellcheck="false"
+                  aria-label="Source recipe"
+                  .value=${p.recipe}
+                  ?readonly=${p.sharing !== "import"}
+                  @input=${(e) => {
+                    p.recipeRevision++;
+                    p.recipe = e.target.value;
+                    p.shareError = "";
+                    p.requestUpdate();
+                  }}
+                ></textarea>
+              </label>
+            </details>
             ${error(p.shareError)}
             <div class="actions">
               ${
@@ -229,6 +317,7 @@ export function sources(p) {
         : nothing
     }
     ${p.loadingList && !p.items.length ? html`<p>Loading sources…</p>` : nothing}
+    ${p.items.length ? html`<p class="muted dashboard-note">Sensors from the same source share one check for updates. Select a reading to open its history.</p>` : nothing}
     ${repeat(
       p.items,
       (s) => s.entry_id,
@@ -238,9 +327,10 @@ export function sources(p) {
       !p.items.length && !p.loadingList && !p.listError
         ? html`<section class="card stack empty">
             <div class="empty-icon"><ha-icon icon="mdi:web-box"></ha-icon></div>
-            <h3>No Web Data Assistant sources have been created yet.</h3>
+            <h3>Turn a website reading into a sensor</h3>
             <p class="muted">
-              Add a JSON API or a web page to start tracking readings in Home Assistant.
+              Track the temperature, a price or whether a shop is open. Choose Add a web sensor or
+              practise with an example first.
             </p>
           </section>`
         : nothing

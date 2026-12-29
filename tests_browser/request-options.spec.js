@@ -1,3 +1,4 @@
+const { openEditor } = require("./fixtures");
 const { test, expect, PANEL_SCRIPT } = require("./fixtures");
 
 async function mountPanel(page) {
@@ -32,10 +33,10 @@ async function mountPanel(page) {
 test("advanced request, keep-last and long-text defaults are preserved", async ({ page }) => {
   await mountPanel(page);
   const shadow = page.locator("web-data-assistant-panel").locator(":scope");
-  await shadow.getByRole("button", { name: "Add source" }).click();
+  await openEditor(shadow);
 
   await shadow.getByLabel("Source name").fill("Authenticated API");
-  await shadow.getByLabel("URL", { exact: true }).fill("https://example.test/data");
+  await shadow.getByLabel("Website address", { exact: true }).fill("https://example.test/data");
   await shadow.getByText("Advanced request settings", { exact: true }).click();
   await shadow.getByLabel("Request method").selectOption("POST");
   await shadow.getByRole("button", { name: "Add header" }).click();
@@ -52,7 +53,7 @@ test("advanced request, keep-last and long-text defaults are preserved", async (
   await shadow.getByLabel("Maximum age of retained value (minutes)").fill("60");
   await shadow.getByLabel("Default handling if a state exceeds 255 characters").selectOption("attribute_only");
 
-  await shadow.getByRole("button", { name: "Load JSON" }).click();
+  await shadow.getByRole("button", { name: "Show readings" }).click();
   await shadow.locator(".json-row").filter({ hasText: "value" }).locator("input[type=checkbox]").check();
   await shadow.getByRole("button", { name: "Create in Home Assistant" }).click();
 

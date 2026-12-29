@@ -126,11 +126,18 @@ export class Draft {
     this.seq = 0;
     this.resetResults();
     if (mode !== "repair") this.loadStored();
+    this.initial = this.snapshot();
+  }
+
+  snapshot() {
+    // Include button-only changes such as removing a reading or a header.
+    return JSON.stringify([this.form, this.entities()]);
   }
 
   resetResults() {
     this.seq++;
     this.loading = false;
+    this.discovering = false;
     this.error = this.status = this.saveError = this.filter = this.search = this.requestError = "";
     this.outdated = false;
     this.result = null;
@@ -328,7 +335,8 @@ export class Draft {
         return "Each attribute needs a different, non-empty name.";
     }
     const entities = this.entities();
-    if (entities.length > 100) return "Choose at most 100 sensors per source.";
+    if (entities.length + (this.append ? this.original.length : 0) > 100)
+      return "Choose at most 100 sensors per source.";
     if (entities.some((e) => !e.name)) return "Give each sensor a name.";
     if (new Set(entities.map((e) => e.key)).size !== entities.length)
       return "Each sensor needs a unique key.";
@@ -373,7 +381,7 @@ export class Draft {
       scan_interval: Number(form.scan_interval),
       failure_mode: form.failure_mode,
       long_text_policy: form.long_text_policy,
-      entities: this.entities(),
+      entities: this.append ? [...this.original, ...this.entities()] : this.entities(),
     };
     if (form.failure_mode === "keep_last" && form.max_stale_minutes)
       msg.max_stale_minutes = Number(form.max_stale_minutes);

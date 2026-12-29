@@ -139,6 +139,13 @@ def _json_preview(data: Any) -> dict[str, Any]:
                 "display_path": candidate.display_path,
                 "preview": candidate.preview,
                 "value_type": type(candidate.value).__name__,
+                # Only offer exact filters when the existing preview is lossless.
+                # Never send the full contents of truncated or normalised strings.
+                "filterable": (
+                    type(candidate.value) in (str, int)
+                    and bool(candidate.preview)
+                    and str(candidate.value) == candidate.preview
+                ),
             }
             for candidate in discovered
         ],

@@ -9,15 +9,105 @@ async function screenshot(name) {
     await page.screenshot({ path: process.env.WDA_SCREENSHOTS + "/" + name + ".png" });
 }
 
+async function removeCreatedSource(card) {
+  await button("Done").click();
+  await card.getByRole("button", { name: "More actions" }).click();
+  await card.getByRole("button", { name: "Delete", exact: true }).click();
+  await button("Delete source").click();
+  await expect(root.locator(".source-card")).toHaveCount(1);
+}
+
+async function guidedSetup() {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await button("Add a web sensor").click();
+  await screenshot("guide-start");
+  await root.getByRole("button", { name: /On a website/ }).click();
+  await field("Website address").pressSequentially(new URL("/page", url).href);
+  await field("Value on the page").pressSequentially("£12.99");
+  await root.getByText("Connection options", { exact: true }).click();
+  await root.getByText("Paste cURL or use today’s date").click();
+  await expect(button("Find this value")).toBeInViewport({ ratio: 1 });
+  await root.getByText("Connection options", { exact: true }).click();
+  await expect(button("Find this value")).toBeInViewport({ ratio: 1 });
+  await screenshot("guide-website");
+  await button("Find this value").click();
+  await root.locator(".pick").first().click();
+  await expect(field("Sensor name")).toHaveValue("Price");
+  await expect(field("Unit (optional)")).toHaveValue("GBP");
+  await expect(root.locator("wda-value-preview")).toContainText("12.99 GBP");
+  await screenshot("guide-price");
+  await button("Check readings").click();
+  await expect(root.locator(".result")).toContainText("12.99 GBP");
+  await screenshot("guide-review");
+  await button("Create sensor").click();
+  await expect(button("View sensor · Price")).toBeVisible();
+  await button("Add another reading").click();
+  await expect(field("Website address")).toHaveCount(0);
+  await field("Value on the page").fill("In stock");
+  await button("Find this value").click();
+  await expect(root.locator(".pick")).toHaveCount(2);
+  await root.locator(".pick").last().click();
+  await field("Sensor name").fill("Availability");
+  await button("Check readings").click();
+  await button("Add to source").click();
+  await expect(button("View sensor · Availability")).toBeVisible();
+  await expect(button("View sensor · Price")).toBeVisible();
+  const shop = root.locator(".source-card").filter({ hasText: "Availability" });
+  await expect(shop.locator(".reading")).toHaveCount(2);
+  await expect(shop).toContainText("12.99");
+  await expect(shop).toContainText("In stock");
+  await screenshot("guide-complete");
+  await removeCreatedSource(shop);
+
+  await page.setViewportSize({ width: 1370, height: 900 });
+  await button("Add a web sensor").click();
+  await root.getByRole("button", { name: /In a data link/ }).click();
+  await field("Data link").fill(new URL("/places", url).href);
+  const overview = page.locator("ha-sidebar a[href]").first();
+  await expect(overview).toBeVisible();
+  let prompt = "";
+  page.once("dialog", async (dialog) => {
+    prompt = dialog.message();
+    await dialog.dismiss();
+  });
+  await overview.click();
+  expect(prompt).toContain("unsaved changes");
+  await expect(field("Data link")).toHaveValue(/places$/);
+  await button("Show readings").click();
+  await root.getByText("Follow an item by name").click();
+  await button("Choose from Places · 2 items").click();
+  await field("Which item?").selectOption({ label: "Dublin" });
+  await root
+    .locator(".choose-list")
+    .getByRole("checkbox", { name: /Temperature/ })
+    .check();
+  await expect(button("Continue")).toBeInViewport({ ratio: 1 });
+  await screenshot("guide-location");
+  await button("Continue").click();
+  await expect(field("Sensor name")).toHaveValue("Dublin Temperature");
+  await expect(root.locator("wda-value-preview")).toContainText("21 °C");
+  await button("Check readings").click();
+  await expect(root.locator(".result")).toContainText("21 °C");
+  await button("Create sensor").click();
+  await expect(button("View sensor · Dublin Temperature")).toBeVisible();
+  const weather = root.locator(".source-card").filter({ hasText: "Dublin Temperature" });
+  await expect(weather.locator(".reading")).toContainText("69.8");
+  await expect(weather).toContainText("Working");
+  await expect(weather).toContainText("Next check");
+  await removeCreatedSource(weather);
+  console.log("Guided website, shared connection and reordered list checks passed");
+}
+
 try {
   await open("/web-data-assistant");
   await expect(root.locator(".source-card")).toHaveCount(1, { timeout: 15000 });
   await expect(root.locator(".reading").first()).toContainText("69.8");
   await screenshot("initial");
-  await button("Add source").click();
+  await button("Add a web sensor").click();
+  await button("Full editor").click();
   await field("Source name").fill("Kitchen");
-  await field("URL").pressSequentially(url);
-  await button("Load JSON").click();
+  await field("Website address").pressSequentially(url);
+  await button("Show readings").click();
   await root.locator('.json-check[data-path="/temp"]').check();
   await root.locator(".json-unit").pressSequentially("°C");
   await expect(root.locator("wda-value-preview")).toContainText("21");
@@ -43,43 +133,47 @@ try {
   // A verification failure must stay visible beside the button. Explicitly
   // save this known 401 so we can exercise the offline editor with real HA.
   await updated.getByRole("button", { name: "Edit", exact: true }).click();
-  await field("URL").fill(url + "/expired");
+  await field("Website address").fill(url + "/expired");
   await button("Save changes").click();
   await expect(root.locator(".save [role=alert]")).toContainText("API key");
-  await field("Save without live verification").check();
+  await field("Save now and reconnect later").check();
   await button("Save changes").click();
   await expect(updated).toContainText("401");
   await expect(updated).not.toContainText("expired");
   await updated.getByRole("button", { name: "Edit", exact: true }).click();
-  await expect(field("URL")).toHaveValue(url + "/expired");
-  await field("URL").fill(url);
+  await expect(field("Website address")).toHaveValue(url + "/expired");
+  await field("Website address").fill(url);
   await button("Save changes").click();
   await expect(updated.locator(".reading")).toContainText("69.8");
+  await updated.getByRole("button", { name: "More actions" }).click();
   await updated.getByRole("button", { name: "Delete", exact: true }).click();
   await button("Delete source").click();
   await expect(root.locator(".source-card")).toHaveCount(1);
   await expect(root.locator(".source-card")).toContainText("Station");
   await page.setViewportSize({ width: 1370, height: 900 });
-  await button("Add source").click();
+  await button("Add a web sensor").click();
+  await button("Full editor").click();
   await button("Web page").click();
   await field("Source name").fill("Market");
-  await field("URL").pressSequentially(new URL("/page", url).href);
+  await field("Website address").pressSequentially(new URL("/page", url).href);
   await field("Current text or value").fill("£12.99");
   await button("Find matches").click();
   await field("New sensor name").fill("Price");
   await field("New sensor unit (optional)").pressSequentially("GBP");
   await expect(root.locator("wda-value-preview")).toContainText("12.99 GBP");
   await button("Add sensor").click();
-  await button("Find embedded data").click();
+  await button("Look for hidden data").click();
   await field("New sensor name").fill("Town");
   await button("Add sensor").click();
   await button("Create in Home Assistant").click();
   const market = root.locator(".source-card").filter({ hasText: "Market" });
   await expect(market).toContainText("12.99");
   await expect(market).toContainText("Dublin");
+  await market.getByRole("button", { name: "More actions" }).click();
   await market.getByRole("button", { name: "Delete", exact: true }).click();
   await button("Delete source").click();
   await expect(root.locator(".source-card")).toHaveCount(1);
+  await guidedSetup();
   expect(errors).toEqual([]);
   console.log("Live Chromium JSON, offline editing and web page checks passed");
 } catch (error) {

@@ -3,51 +3,45 @@
   "config": {
     "step": {
       "user": {
-        "title": "Add a web data source",
-        "description": "For the full visual experience, open **Web Data Assistant** in the sidebar now. You can also continue here using the standard Home Assistant setup flow.",
+        "title": "Where can you see the value?",
+        "description": "For a walkthrough with examples, [open the guided setup](/web-data-assistant) in Web Data Assistant. To continue here, give the website or service a name.",
         "data": {
           "source_name": "Name",
-          "source_type": "Source type"
+          "source_type": "Where is the reading?"
         },
         "data_description": {
-          "source_name": "A friendly name for this source, such as Carlow Weather or Electricity Prices.",
-          "source_type": "Use JSON/API for structured responses, or Web page for visible content on an HTML page."
+          "source_name": "For example, Dublin weather or Electricity prices.",
+          "source_type": "Choose a website for a price, temperature or text you can see in your browser. Choose a service if you have a data link, sometimes called an API."
         }
       },
       "source": {
-        "title": "Connect to the source",
-        "description": "Enter the source address. Web Data Assistant will fetch it now so you can choose the data you want from the real response.",
+        "title": "Where should we look?",
+        "description": "Paste the address of the page or data link. Most websites only need the address.",
         "data": {
-          "url": "URL",
-          "method": "Request method",
-          "headers": "Headers",
-          "payload": "Request body",
-          "verify_ssl": "Verify SSL certificate"
+          "url": "Web address",
+          "connection_options": "My service needs an access key or other connection settings"
         },
         "data_description": {
-          "headers": "Optional request headers as a JSON object, such as an Authorization header with a bearer token.",
-          "payload": "Optional POST body. JSON objects and arrays are detected automatically. You can also set a Content-Type header.",
-          "verify_ssl": "Keep enabled unless you intentionally connect to a source with a self-signed certificate.",
-          "url": "For a date in the URL, open the sidebar panel and see “Paste cURL or use today’s date”."
+          "connection_options": "Turn this on to enter the settings before connecting."
         }
       },
       "json_mode": {
-        "title": "How do you want to use this JSON?",
-        "description": "Choose individual values for normal sensors, or retain the complete response as structured sensor attributes.",
+        "title": "What would you like to keep?",
+        "description": "Choose individual readings for separate sensors you can use in dashboards and automations. You can also keep everything on one sensor.",
         "menu_options": {
           "json_values": "Choose individual values",
-          "json_full": "Keep the full JSON response"
+          "json_full": "Keep everything on one sensor"
         }
       },
       "json_values": {
-        "title": "Choose JSON values",
-        "description": "Web Data Assistant found {count} selectable values in the response. {limit_note} Choose one or more values to create as sensors.",
+        "title": "Choose your readings",
+        "description": "We found {count} readings. Select one or more to create sensors. {limit_note}",
         "data": {
           "selected_values": "Values to create"
         }
       },
       "json_full": {
-        "title": "Keep the full JSON response",
+        "title": "Keep all the data",
         "description": "This creates one sensor whose state is Loaded and stores the complete JSON response in its data attribute. This can be useful in templates and automations, but large or frequently changing responses can increase Recorder database usage.",
         "data": {
           "confirm": "I understand and want to keep the full response"
@@ -55,7 +49,7 @@
       },
       "scrape_search": {
         "title": "Find the value on the page",
-        "description": "Enter text that is currently visible on the page. Web Data Assistant will find the matching HTML element for you.",
+        "description": "Copy a value you see on the page today. We’ll find its location so your sensor can follow it as it changes.",
         "data": {
           "search_text": "Current text or value"
         },
@@ -67,11 +61,11 @@
         "title": "Choose the correct match",
         "description": "The text appears in {count} places. Choose the result whose surrounding content matches the value you want.",
         "data": {
-          "match": "Matching page element"
+          "match": "Reading and surrounding text"
         }
       },
       "behaviour": {
-        "title": "Refresh and failure behaviour",
+        "title": "Updates and connection problems",
         "description": "Choose how often this source updates and what its sensors should do if the website or API temporarily cannot be reached.",
         "data": {
           "scan_interval": "Update interval (minutes)",
@@ -84,14 +78,31 @@
       },
       "scrape_value": {
         "title": "Add this page value",
-        "description": "Selected value: **{value}**. Give this sensor a friendly name. You have already added {count} value(s) from this page.",
+        "description": "You chose **{value}**. Name the sensor and add a unit for a numeric reading. You have already added {count} reading(s) from this page.",
         "data": {
           "sensor_name": "Sensor name",
           "unit": "Unit (optional)",
           "add_another": "Add another value from this page"
         },
         "data_description": {
-          "add_another": "Choose this to return to the text search after adding this sensor. All values from the page will share one HTTP request."
+          "unit": "For example, °C for temperature or GBP for a price. Leave blank for text.",
+          "add_another": "Track another reading from this page. The sensors will share one website check."
+        }
+      },
+      "connection": {
+        "title": "Connection settings",
+        "description": "Use the settings from your provider. Keep certificate checks on. Only use read-only links because requests are sent during setup and every update.",
+        "data": {
+          "url": "Web address",
+          "method": "Request method",
+          "headers": "Headers",
+          "payload": "Request body",
+          "verify_ssl": "Verify SSL certificate"
+        },
+        "data_description": {
+          "headers": "Optional. Enter the names and values from your provider as a JSON object.",
+          "payload": "For POST requests only. Use the format specified by your service.",
+          "verify_ssl": "Keep enabled unless you intentionally connect to a source with a self-signed certificate."
         }
       }
     },
@@ -99,13 +110,13 @@
       "cannot_connect": "The source could not be reached or returned an error.",
       "invalid_url": "Enter a valid HTTP or HTTPS URL.",
       "invalid_headers": "Headers must be a valid JSON object.",
-      "no_json_values": "The response was valid JSON, but no selectable scalar values were found.",
+      "no_json_values": "We couldn’t find individual readings in this data. Check the link or use the full editor in the sidebar.",
       "select_value": "Select at least one value.",
-      "text_not_found": "That text could not be found in the fetched page. Check the value exactly as it currently appears.",
+      "text_not_found": "Copy the value again or try a shorter phrase. Some sites load readings later. The sidebar can also look for hidden data.",
       "duplicate_value": "That page element has already been added as a sensor.",
       "invalid_number": "The selected value does not match that unit or number format.",
-      "unauthorized": "The source rejected the credentials (401). Check your API key or sign-in details.",
-      "forbidden": "The source denied access (403). Check permissions. The site may block Home Assistant.",
+      "unauthorized": "The service rejected your access key (401). Check your key or sign-in details in connection settings.",
+      "forbidden": "The website denied access (403). Check your permissions. It may block Home Assistant.",
       "not_found": "This address was not found (404). Check whether the page moved."
     }
   },
@@ -128,8 +139,8 @@
   "selector": {
     "source_type": {
       "options": {
-        "json": "JSON / API",
-        "scrape": "Web page / scrape"
+        "scrape": "On a website",
+        "json": "In a data link from a service"
       }
     },
     "failure_mode": {
@@ -146,7 +157,7 @@
     },
     "extraction_failed": {
       "title": "Check the readings from {source}",
-      "description": "One or more readings could not be extracted. Open [Web Data Assistant](/web-data-assistant) and use Repair or Edit to check the selector, path and value type."
+      "description": "The website or service may have changed. Open [Web Data Assistant](/web-data-assistant) and choose Fix reading or Edit to find the value again."
     }
   },
   "entity": {

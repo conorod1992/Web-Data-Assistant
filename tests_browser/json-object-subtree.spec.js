@@ -1,3 +1,4 @@
+const { openEditor } = require("./fixtures");
 const { test, expect, PANEL_SCRIPT } = require("./fixtures");
 
 const preview = {
@@ -124,11 +125,11 @@ async function mountPanel(page, { lifecycle = false, previewData = preview } = {
 test("a nested object can become attributes with one direct scalar as state", async ({ page }) => {
   await mountPanel(page);
   const shadow = page.locator("web-data-assistant-panel").locator(":scope");
-  await shadow.getByRole("button", { name: "Add source" }).click();
+  await openEditor(shadow);
 
   await shadow.getByLabel("Source name").fill("Weather");
-  await shadow.getByLabel("URL", { exact: true }).fill("https://example.test/weather.json");
-  await shadow.getByRole("button", { name: "Load JSON" }).click();
+  await shadow.getByLabel("Website address", { exact: true }).fill("https://example.test/weather.json");
+  await shadow.getByRole("button", { name: "Show readings" }).click();
 
   await shadow.locator('.json-use-object[data-object-path="/current"]').click();
 
@@ -175,8 +176,8 @@ test("Edit reconstructs a nested object import and preserves its stable key", as
   await expect(shadow.getByLabel("Object to import")).toHaveValue("/current");
   await expect(shadow.locator('.json-object-state[value="/current/temperature"]')).toBeChecked();
   await expect(shadow.getByLabel("State unit (optional)")).toHaveValue("°C");
-  await expect(shadow.getByLabel("Home Assistant type")).toHaveValue("temperature");
-  await expect(shadow.getByLabel("Statistics behavior")).toHaveValue("measurement");
+  await expect(shadow.getByLabel("What does this reading represent?")).toHaveValue("temperature");
+  await expect(shadow.getByLabel("History and statistics")).toHaveValue("measurement");
   await expect(shadow.locator(".ha-create-preview")).toContainText("Stable entity key: weather");
 
   await shadow.getByRole("button", { name: "Save changes" }).click();
@@ -217,12 +218,12 @@ test("root array structured import remains whole-response unless a nested object
   };
   await mountPanel(page, { previewData: arrayPreview });
   const shadow = page.locator("web-data-assistant-panel").locator(":scope");
-  await shadow.getByRole("button", { name: "Add source" }).click();
+  await openEditor(shadow);
 
   await shadow.getByLabel("Source name").fill("Forecast");
-  await shadow.getByLabel("URL", { exact: true }).fill("https://example.test/forecast.json");
-  await shadow.getByRole("button", { name: "Load JSON" }).click();
-  await shadow.getByRole("button", { name: /Import object as attributes/ }).click();
+  await shadow.getByLabel("Website address", { exact: true }).fill("https://example.test/forecast.json");
+  await shadow.getByRole("button", { name: "Show readings" }).click();
+  await shadow.getByRole("button", { name: /Keep a complete group of data/ }).click();
 
   await expect(shadow.getByText("Import response as one structured attribute")).toBeVisible();
   await expect(shadow.getByLabel("Object to import")).toHaveCount(0);

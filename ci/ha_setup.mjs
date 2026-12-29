@@ -25,15 +25,30 @@ try {
   const brand = page.getByText("Web Data Assistant", { exact: true });
   await waitForBrandLayout(brand);
   await brand.click();
+  // The guided route must work before the first source exists. Open the
+  // offered address separately to keep the native flow available for testing.
+  const link = page.getByRole("link", { name: "open the guided setup" });
+  await expect(link).toHaveAttribute("href", /\/web-data-assistant$/);
+  const guide = await page.context().newPage();
+  guide.on("pageerror", (e) => errors.push(e.message));
+  await guide.goto(new URL(await link.getAttribute("href"), page.url()).href);
+  const panel = guide.locator("web-data-assistant-panel");
+  await expect(panel.locator(".empty")).toBeVisible({ timeout: 15000 });
+  await panel.getByRole("button", { name: "Try an example" }).click();
+  await expect(panel.locator(".option")).toHaveCount(5);
+  await guide.close();
+  console.log("First-run link and practice examples passed with no saved entries");
   await page.getByRole("textbox", { name: /^Name/ }).fill("Native station");
+  await text("In a data link from a service");
   await click("Submit");
-  await page.getByRole("textbox", { name: /^URL/ }).fill(url);
+  await expect(page.getByText("Request method", { exact: true })).toHaveCount(0);
+  await page.getByRole("textbox", { name: /^Web address/ }).fill(url);
   await click("Submit");
   await text("Choose individual values");
   await text("open — yes");
   await expect(page.getByRole("checkbox", { name: /open .*yes/i })).toBeChecked();
   await click("Submit");
-  await expect(page.getByText("Refresh and failure behaviour", { exact: true })).toBeVisible();
+  await expect(page.getByText("Updates and connection problems", { exact: true })).toBeVisible();
   await click("Submit");
   await click("Skip and finish");
   await page.locator('a[href*="/config/integrations/integration/web_data_assistant"]').click();

@@ -22,6 +22,10 @@ python3 ci/check_coverage.py browser
 
 The Node tests cover the draft model, metadata, literal cURL parsing and date tokens. The Playwright suite uses the shipped panel with fixture WebSocket responses. It covers sequential typing, focused inputs, nested scroll positions, keyboard selection, mobile navigation, stale responses, invalid requests, source lifecycle actions and stable entity keys. The live checks below exercise the real HA frontend and WebSocket API.
 
+The `guide*.spec.js` scenarios check the first-use language, visible controls, phone action bar, keyboard focus, draft preservation, error recovery, visual filters and handoff to the full editor. All five practice flows must finish without a website request or an additional HA command. The fixtures also check submitted definitions, including the original readings when adding to an existing connection.
+
+`tests_browser/accessibility.spec.js` runs axe-core on 13 panel states in each of two representative light and dark palettes. It covers the guide, a validation error, a selected reading, dashboard status cards, a repair and an edit. The tests require contrast checks to run and report each rule violation with its target. The checker is a development dependency and stays out of the shipped panel. Automated checks complement keyboard and small-screen tests. They cannot establish accessibility for every custom theme or replace testing with people who use assistive technology.
+
 ## Python tests
 
 Use Linux with Python 3.14 and a virtual environment. For Windows development, run the HA tests in WSL.
@@ -75,13 +79,13 @@ WDA_UPGRADE=1 python ci/ha_smoke.py
 
 `ci/ha_requirements.py` reads the installed HA manifests and this integration’s requirements. Pip resolves them together so a conflicting Beautiful Soup requirement fails the check. The smoke test starts a temporary loopback HTTP fixture and an isolated HA configuration. It loads Scrape and Web Data Assistant, then drives the deployed panel with a temporary local admin.
 
-On a fresh instance with zero entries, Chromium opens **Settings → Devices & services → Add integration** and creates a source. It changes the polling interval through **Configure**. The test checks the loaded config entry and saved options inside HA. Authenticated requests to HA's config-entry HTTP views exercise individual values, full JSON, multi-value scraping, a failed request and retry, and clearing the age limit. Every form must serialize successfully. Direct calls to the flow manager alone skip this serialization step.
+On a fresh instance with zero entries, Chromium opens **Settings → Devices & services → Add integration**. It checks the walkthrough link and five examples before any source exists. It then creates a source in Settings and changes the polling interval through **Configure**. The test checks the loaded config entry and saved options inside HA. Authenticated requests to HA's config-entry HTTP views exercise individual values, full JSON, multi-value scraping, optional connection settings, a failed request and retry, and clearing the age limit. Every form must serialize successfully. Direct calls to the flow manager alone skip this serialization step.
 
-The browser also creates, edits and deletes real sources, corrects a 401 while offline, checks the phone layout, extracts a Windows-1252 price split across tags and reads embedded JSON. Two separate cold starts with the fixture returning HTTP 503 check that 21 °C still displays as 69.8 °F, the original `data` attribute survives and date, timestamp, binary and status entities remain correct.
+The browser also creates, edits and deletes real sources, corrects a 401 while offline, checks the phone layout, extracts a Windows-1252 price split across tags and reads embedded JSON. The guide must create a price sensor, append an availability reading on the same connection and keep following Dublin when the fixture reverses its list after preview. Two separate cold starts with the fixture returning HTTP 503 check that 21 °C still displays as 69.8 °F, the original `data` attribute survives and date, timestamp, binary and status entities remain correct.
 
 The live jobs fail on browser exceptions, HTTP 5xx responses from HA, and unexpected log warnings or errors. The exceptions in `ci/ha_logs.py` cover HA's standard custom integration notice and the two deliberate upstream failures.
 
-The upgrade run needs a full Git checkout containing the pinned 0.2.0 and 0.6.0 commits. It saves sources with each historical version and starts a fresh process with the current files and the existing HA storage. It checks user-assigned names, entity and device IDs, options, readings, attributes and registry membership.
+The upgrade run needs a full Git checkout containing the pinned 0.2.0, 0.6.0 and 0.6.1 commits. It saves sources with each historical version and starts a fresh process with the current files and the existing HA storage. It checks user-assigned names, entity and device IDs, options, readings, attributes and registry membership.
 
 Omit `WDA_BROWSER` for a backend-only boot check. For visual inspection, point `WDA_SCREENSHOTS` at an existing scratch directory outside the repository. No existing HA configuration or credentials are required.
 

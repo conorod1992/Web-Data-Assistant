@@ -25,7 +25,7 @@ async function mount(page, { attribute = null, delayed = false } = {}) {
     element.addEventListener("selector-chosen", (event) => window.__selections.push(event.detail));
   }, { attr: attribute, wait: delayed });
   const picker = page.locator("wda-selector-options");
-  await picker.getByText("Advanced selector options", { exact: true }).click();
+  await picker.getByText("Change how this value is found", { exact: true }).click();
   return picker;
 }
 

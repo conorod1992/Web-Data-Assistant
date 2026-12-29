@@ -56,12 +56,20 @@ async function run(staging) {
   // the same instrumented source files with the same original filenames.
   const tests = path.join(staging, "tests_frontend");
   fs.cpSync("tests_frontend", tests, { recursive: true });
-  runTests([
-    "--test",
-    "--require",
-    path.resolve("ci/node_coverage.cjs"),
-    path.join(tests, "*.test.mjs"),
-  ]);
+  // --require also runs in node:test's coordinator, which has no instrumented
+  // modules. Load the hook only in the private copy of each actual test file.
+  fs.copyFileSync("ci/node_coverage.cjs", path.join(staging, "node_coverage.cjs"));
+  const files = fs.readdirSync(tests).filter((file) => file.endsWith(".test.mjs"));
+  for (const file of files) {
+    fs.appendFileSync(path.join(tests, file), '\nimport "../node_coverage.cjs";\n');
+  }
+  runTests(["--test", ...files.map((file) => path.join(tests, file))]);
+  const nodeReports = fs.readdirSync(staging).filter((file) => /^node-\d+\.json$/.test(file));
+  if (!files.length || nodeReports.length !== files.length) {
+    throw new Error(
+      `Received ${nodeReports.length} coverage reports for ${files.length} Node test files`,
+    );
+  }
   runTests([
     require.resolve("@playwright/test/cli"),
     "test",

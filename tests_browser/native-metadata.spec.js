@@ -1,3 +1,4 @@
+const { openEditor } = require("./fixtures");
 const { test, expect, PANEL_SCRIPT } = require("./fixtures");
 
 async function mountPanel(page, { lifecycle = false } = {}) {
@@ -93,19 +94,19 @@ async function mountPanel(page, { lifecycle = false } = {}) {
 test("numeric JSON sensors receive conservative native Home Assistant suggestions", async ({ page }) => {
   await mountPanel(page);
   const shadow = page.locator("web-data-assistant-panel").locator(":scope");
-  await shadow.getByRole("button", { name: "Add source" }).click();
+  await openEditor(shadow);
 
   await shadow.getByLabel("Source name").fill("Weather");
-  await shadow.getByLabel("URL", { exact: true }).fill("https://example.test/weather.json");
-  await shadow.getByRole("button", { name: "Load JSON" }).click();
+  await shadow.getByLabel("Website address", { exact: true }).fill("https://example.test/weather.json");
+  await shadow.getByRole("button", { name: "Show readings" }).click();
 
   await shadow.locator('.json-check[data-path="/current/temperature"]').check();
   await shadow.locator('.json-unit[data-path="/current/temperature"]').fill("°C");
   await shadow.locator('.json-unit[data-path="/current/temperature"]').blur();
 
   const row = shadow.locator(".sensor-review-row").filter({ hasText: "current.temperature" });
-  const device = row.getByLabel("Home Assistant type");
-  const state = row.getByLabel("Statistics behavior");
+  const device = row.getByLabel("What does this reading represent?");
+  const state = row.getByLabel("History and statistics");
   await expect(device).toHaveValue("auto");
   await expect(device.locator("option:checked")).toHaveText("Suggested: Temperature");
   await expect(state).toHaveValue("auto");
@@ -137,19 +138,19 @@ test("numeric JSON sensors receive conservative native Home Assistant suggestion
 test("cumulative energy gets energy and total-increasing suggestions", async ({ page }) => {
   await mountPanel(page);
   const shadow = page.locator("web-data-assistant-panel").locator(":scope");
-  await shadow.getByRole("button", { name: "Add source" }).click();
+  await openEditor(shadow);
 
   await shadow.getByLabel("Source name").fill("Meter");
-  await shadow.getByLabel("URL", { exact: true }).fill("https://example.test/meter.json");
-  await shadow.getByRole("button", { name: "Load JSON" }).click();
+  await shadow.getByLabel("Website address", { exact: true }).fill("https://example.test/meter.json");
+  await shadow.getByRole("button", { name: "Show readings" }).click();
 
   await shadow.locator('.json-check[data-path="/meter/total_consumption"]').check();
   await shadow.locator('.json-unit[data-path="/meter/total_consumption"]').fill("kWh");
   await shadow.locator('.json-unit[data-path="/meter/total_consumption"]').blur();
 
   const row = shadow.locator(".sensor-review-row").filter({ hasText: "meter.total_consumption" });
-  await expect(row.getByLabel("Home Assistant type").locator("option:checked")).toHaveText("Suggested: Energy");
-  await expect(row.getByLabel("Statistics behavior").locator("option:checked")).toHaveText("Suggested: Total increasing");
+  await expect(row.getByLabel("What does this reading represent?").locator("option:checked")).toHaveText("Suggested: Energy");
+  await expect(row.getByLabel("History and statistics").locator("option:checked")).toHaveText("Suggested: Total increasing");
 
   await shadow.getByRole("button", { name: "Create in Home Assistant" }).click();
   const create = await page.evaluate(() =>
@@ -164,18 +165,18 @@ test("cumulative energy gets energy and total-increasing suggestions", async ({ 
 test("native metadata can be explicitly disabled", async ({ page }) => {
   await mountPanel(page);
   const shadow = page.locator("web-data-assistant-panel").locator(":scope");
-  await shadow.getByRole("button", { name: "Add source" }).click();
+  await openEditor(shadow);
 
   await shadow.getByLabel("Source name").fill("Weather");
-  await shadow.getByLabel("URL", { exact: true }).fill("https://example.test/weather.json");
-  await shadow.getByRole("button", { name: "Load JSON" }).click();
+  await shadow.getByLabel("Website address", { exact: true }).fill("https://example.test/weather.json");
+  await shadow.getByRole("button", { name: "Show readings" }).click();
   await shadow.locator('.json-check[data-path="/current/humidity"]').check();
   await shadow.locator('.json-unit[data-path="/current/humidity"]').fill("%");
   await shadow.locator('.json-unit[data-path="/current/humidity"]').blur();
 
   const row = shadow.locator(".sensor-review-row").filter({ hasText: "current.humidity" });
-  await row.getByLabel("Home Assistant type").selectOption("none");
-  await row.getByLabel("Statistics behavior").selectOption("none");
+  await row.getByLabel("What does this reading represent?").selectOption("none");
+  await row.getByLabel("History and statistics").selectOption("none");
 
   await shadow.getByRole("button", { name: "Create in Home Assistant" }).click();
   const create = await page.evaluate(() =>
@@ -188,20 +189,20 @@ test("native metadata can be explicitly disabled", async ({ page }) => {
 test("aggregate JSON state receives native metadata suggestions", async ({ page }) => {
   await mountPanel(page);
   const shadow = page.locator("web-data-assistant-panel").locator(":scope");
-  await shadow.getByRole("button", { name: "Add source" }).click();
+  await openEditor(shadow);
 
   await shadow.getByLabel("Source name").fill("Weather Summary");
-  await shadow.getByLabel("URL", { exact: true }).fill("https://example.test/weather.json");
-  await shadow.getByRole("button", { name: "Load JSON" }).click();
-  await shadow.getByRole("button", { name: /One sensor \+ attributes/ }).click();
+  await shadow.getByLabel("Website address", { exact: true }).fill("https://example.test/weather.json");
+  await shadow.getByRole("button", { name: "Show readings" }).click();
+  await shadow.getByRole("button", { name: /Group readings on one sensor/ }).click();
   await shadow.locator('.json-check[data-path="/current/temperature"]').check();
   await shadow.locator('.json-check[data-path="/current/humidity"]').check();
   await shadow.locator('.json-state[value="/current/temperature"]').check();
   await shadow.getByLabel("State unit (optional)").fill("°C");
   await shadow.getByLabel("State unit (optional)").blur();
 
-  await expect(shadow.getByLabel("Home Assistant type").locator("option:checked")).toHaveText("Suggested: Temperature");
-  await expect(shadow.getByLabel("Statistics behavior").locator("option:checked")).toHaveText("Suggested: Measurement");
+  await expect(shadow.getByLabel("What does this reading represent?").locator("option:checked")).toHaveText("Suggested: Temperature");
+  await expect(shadow.getByLabel("History and statistics").locator("option:checked")).toHaveText("Suggested: Measurement");
 
   await shadow.getByRole("button", { name: "Create in Home Assistant" }).click();
   const create = await page.evaluate(() =>
@@ -221,8 +222,8 @@ test("Edit preserves stored native metadata instead of re-suggesting it", async 
   await shadow.locator(".source-card").filter({ hasText: "Weather" }).getByRole("button", { name: "Edit" }).click();
 
   const row = shadow.locator(".sensor-review-row").filter({ hasText: "current.temperature" });
-  await expect(row.getByLabel("Home Assistant type")).toHaveValue("temperature");
-  await expect(row.getByLabel("Statistics behavior")).toHaveValue("measurement");
+  await expect(row.getByLabel("What does this reading represent?")).toHaveValue("temperature");
+  await expect(row.getByLabel("History and statistics")).toHaveValue("measurement");
   await expect(shadow.locator(".ha-create-preview")).toContainText("temperature");
   await expect(shadow.locator(".ha-create-preview")).toContainText("measurement");
 

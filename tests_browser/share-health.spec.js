@@ -5,6 +5,7 @@ const fs = require("node:fs/promises");
 test("download the reviewed recipe and load it back from disk without a request", async ({ page }) => {
   await page.clock.install();
   const panel = await mount(page);
+  await button(panel.locator(".source-card").first(), "More actions").click();
   await button(panel.locator(".source-card").first(), "Export").click();
   const reviewed = await field(panel, "Source recipe").inputValue();
   const downloaded = page.waitForEvent("download");
@@ -20,7 +21,7 @@ test("download the reviewed recipe and load it back from disk without a request"
   await field(panel, "Recipe file").setInputFiles(await file.path());
   await expect(field(panel, "Source recipe")).toHaveValue(content);
   await button(panel, "Review import").click();
-  await expect(field(panel, "URL")).toHaveValue("");
+  await expect(field(panel, "Website address")).toHaveValue("");
   expect(await calls(page, "preview_json")).toEqual([]);
 });
 
@@ -39,6 +40,7 @@ test("reject malformed and oversized recipes locally and recover from backend va
     buffer: Buffer.alloc(2_000_001),
   });
   await expect(panel.getByText(/smaller than 2 MB/)).toBeVisible();
+  await panel.getByText("Paste or inspect setup text").click();
   await recipe.fill("{");
   await review.click();
   await expect(panel.getByText("Paste valid recipe JSON.")).toBeVisible();
@@ -63,6 +65,7 @@ for (const fail of [true, false]) {
     async ({ page }) => {
       const panel = await mount(page, { replies: { import_source: { delay: true } } });
       await button(panel, "Import").click();
+      await panel.getByText("Paste or inspect setup text").click();
       await field(panel, "Source recipe").fill("{}");
       await button(panel, "Review import").click();
       await expect(button(panel, "Review import")).toBeDisabled();
@@ -74,7 +77,7 @@ for (const fail of [true, false]) {
         if (fail) job.reject(Error("cancelled failure"));
         else job.resolve({ source_name: "Old" });
       }, fail);
-      await expect(button(panel, "Add source")).toBeEnabled();
+      await expect(button(panel, "Add a web sensor")).toBeEnabled();
       await expect(panel.locator(".source-card")).toHaveCount(6);
       await expect(panel.getByText("cancelled failure")).toHaveCount(0);
     },
@@ -90,6 +93,7 @@ test("a late file read failure cannot replace a pasted recipe or trigger a reque
     p.readFile(null);
     p.readFile({ size: 2, text: () => window.delay("file") });
   });
+  await panel.getByText("Paste or inspect setup text").click();
   await field(panel, "Source recipe").fill('{"version":1}');
   await page.evaluate(() => window.pending.file.reject(Error("late file error")));
   await expect(field(panel, "Source recipe")).toHaveValue('{"version":1}');
@@ -131,7 +135,7 @@ test("not-loaded sources, unavailable readings, retained values and status links
   await expect(cards.first().locator(".reading")).not.toContainText("°C");
   await button(cards.first(), "Not loaded").click();
   expect(await page.evaluate(() => window.opened)).toBe("sensor.status");
-  await expect(cards.nth(1)).toContainText("2 extraction issues");
+  await expect(cards.nth(1)).toContainText("Needs attention · 2 readings");
   await expect(cards.nth(2)).toContainText("Last known values are being retained");
   await expect(cards.nth(3).locator(".reading")).toBeDisabled();
   await button(cards.nth(1), "Use Edit").click();

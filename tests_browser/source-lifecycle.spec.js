@@ -110,6 +110,7 @@ test("deleting a source requires inline confirmation and removes its card", asyn
   const shadow = page.locator("web-data-assistant-panel").locator(":scope");
   const card = shadow.locator(".source-card").filter({ hasText: "Weather API" });
 
+  await card.getByRole("button", { name: "More actions" }).click();
   await card.getByRole("button", { name: "Delete", exact: true }).click();
   await expect(card.getByText("Delete Weather API?")).toBeVisible();
   await expect(card.getByText(/removes the source and its Home Assistant sensor entities/i)).toBeVisible();
@@ -122,6 +123,7 @@ test("deleting a source requires inline confirmation and removes its card", asyn
   await card.getByRole("button", { name: "Cancel" }).click();
   await expect(card.getByText("Delete Weather API?")).toHaveCount(0);
 
+  await card.getByRole("button", { name: "More actions" }).click();
   await card.getByRole("button", { name: "Delete", exact: true }).click();
   await card.getByRole("button", { name: "Delete source" }).click();
 
@@ -145,7 +147,7 @@ test("editing a JSON source preloads its config and preserves unchanged entity k
   await card.getByRole("button", { name: "Edit" }).click();
 
   await expect(shadow.getByLabel("Source name")).toHaveValue("Weather API");
-  await expect(shadow.getByLabel("URL", { exact: true })).toHaveValue("https://user:password@example.test/weather?token=secret");
+  await expect(shadow.getByLabel("Website address", { exact: true })).toHaveValue("https://user:password@example.test/weather?token=secret");
   await shadow.getByText("Advanced request settings", { exact: true }).click();
   await expect(shadow.getByLabel("Header name 1")).toHaveValue("Authorization");
   await expect(shadow.getByLabel("Header value 1")).toHaveValue("Bearer abc");
@@ -186,11 +188,12 @@ test("duplicating a source preloads a copy and creates a separate source", async
   const shadow = page.locator("web-data-assistant-panel").locator(":scope");
   const card = shadow.locator(".source-card").filter({ hasText: "Weather API" });
 
+  await card.getByRole("button", { name: "More actions" }).click();
   await card.getByRole("button", { name: "Duplicate" }).click();
 
   await expect(shadow.getByRole("heading", { name: "Duplicate source" })).toBeVisible();
   await expect(shadow.getByLabel("Source name")).toHaveValue("Weather API copy");
-  await expect(shadow.getByLabel("URL", { exact: true })).toHaveValue("https://user:password@example.test/weather?token=secret");
+  await expect(shadow.getByLabel("Website address", { exact: true })).toHaveValue("https://user:password@example.test/weather?token=secret");
   await shadow.getByText("Advanced request settings", { exact: true }).click();
   await expect(shadow.getByLabel("Header name 1")).toHaveValue("Authorization");
   await expect(shadow.getByLabel("Header value 1")).toHaveValue("Bearer abc");

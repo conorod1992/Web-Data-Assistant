@@ -142,11 +142,14 @@ test("repairs a broken JSON sensor by selecting a replacement path", async ({ pa
   const card = shadow.locator(".source-card").filter({ hasText: "Weather API" });
 
   await expect(card.getByText("Humidity", { exact: true })).toBeVisible();
-  await card.getByRole("button", { name: "Repair" }).click();
+  await card.getByRole("button", { name: "Fix reading" }).click();
 
   await expect(shadow.getByRole("heading", { name: "2. Choose the replacement value" })).toBeVisible();
   await expect(shadow.getByText(/Current stored path:/)).toContainText("/old/humidity");
-  await expect(shadow.getByLabel("URL", { exact: true })).toBeDisabled();
+  await expect(shadow.getByText("1. Fix Humidity")).toBeVisible();
+  await expect(shadow.getByLabel("Website address", { exact: true })).not.toBeVisible();
+  await shadow.getByText("View saved connection").click();
+  await expect(shadow.getByLabel("Website address", { exact: true })).toBeDisabled();
   await shadow.getByText("Advanced request settings", { exact: true }).click();
   await expect(shadow.getByLabel("Header name 1")).toBeDisabled();
   await expect(shadow.getByLabel("Header value 1")).toBeDisabled();
@@ -155,7 +158,7 @@ test("repairs a broken JSON sensor by selecting a replacement path", async ({ pa
   await shadow.getByRole("button", { name: "Apply repair" }).click();
 
   await expect(shadow.getByText("Repaired Humidity successfully.")).toBeVisible();
-  await expect(card.getByRole("button", { name: "Repair" })).toHaveCount(0);
+  await expect(card.getByRole("button", { name: "Fix reading" })).toHaveCount(0);
 
   const message = await page.evaluate(() =>
     window.__webDataMessages.find((item) => item.type === "web_data_assistant/repair_entity")
@@ -173,7 +176,7 @@ test("repairs a broken scrape sensor through contextual text matching", async ({
   const shadow = page.locator("web-data-assistant-panel").locator(":scope");
   const card = shadow.locator(".source-card").filter({ hasText: "Status Page" });
 
-  await card.getByRole("button", { name: "Repair" }).click();
+  await card.getByRole("button", { name: "Fix reading" }).click();
   await expect(shadow.getByRole("heading", { name: "2. Find the replacement value" })).toBeVisible();
 
   await shadow.getByLabel("Current text or value").fill("Online");
@@ -203,6 +206,6 @@ test("complex JSON extraction issues direct the user to Edit", async ({ page }) 
   const shadow = page.locator("web-data-assistant-panel").locator(":scope");
   const card = shadow.locator(".source-card").filter({ hasText: "Weather API" });
 
-  await expect(card.getByRole("button", { name: "Repair" })).toHaveCount(0);
+  await expect(card.getByRole("button", { name: "Fix reading" })).toHaveCount(0);
   await expect(card.getByRole("button", { name: "Use Edit" })).toBeVisible();
 });

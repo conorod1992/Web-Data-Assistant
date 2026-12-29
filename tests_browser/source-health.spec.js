@@ -61,16 +61,16 @@ test("source dashboard distinguishes unavailable, retained and extraction-degrad
 
   const offline = shadow.locator(".source-card").filter({ hasText: "Offline Source" });
   await expect(offline.locator(".health" )).toHaveClass(/unavailable/);
-  await expect(offline.locator(".health")).toContainText("Source unavailable");
+  await expect(offline.locator(".health")).toContainText("Website unavailable");
 
   const retained = shadow.locator(".source-card").filter({ hasText: "Retained Source" });
   await expect(retained.locator(".health")).toHaveClass(/retained/);
-  await expect(retained.locator(".health")).toContainText("Source unavailable · retained");
+  await expect(retained.locator(".health")).toContainText("Offline · Last reading kept");
 
   const degraded = shadow.locator(".source-card").filter({ hasText: "Changed API" });
   await expect(degraded.locator(".health")).toHaveClass(/degraded/);
-  await expect(degraded.locator(".health")).toContainText("1 extraction issue");
-  await expect(degraded).toContainText("1 extraction issue");
+  await expect(degraded.locator(".health")).toContainText("Needs attention · 1 reading");
+  await expect(degraded).toContainText("Needs attention · 1 reading");
 });
 
 test("expired keep-last source is no longer labelled retained", async ({ page }) => {
@@ -95,7 +95,7 @@ test("expired keep-last source is no longer labelled retained", async ({ page })
   const expired = shadow.locator(".source-card").filter({ hasText: "Expired Retained Source" });
 
   await expect(expired.locator(".health")).toHaveClass(/unavailable/);
-  await expect(expired.locator(".health")).toContainText("Source unavailable");
+  await expect(expired.locator(".health")).toContainText("Website unavailable");
   await expect(expired.locator(".health")).not.toContainText("retained");
 });
 
@@ -122,5 +122,5 @@ test("keep-last source inside its stale window remains labelled retained", async
   const recent = shadow.locator(".source-card").filter({ hasText: "Recently Retained Source" });
 
   await expect(recent.locator(".health")).toHaveClass(/retained/);
-  await expect(recent.locator(".health")).toContainText("Source unavailable · retained");
+  await expect(recent.locator(".health")).toContainText("Offline · Last reading kept");
 });

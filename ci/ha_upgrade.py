@@ -10,6 +10,7 @@ from pathlib import Path
 DOMAIN = "web_data_assistant"
 RELEASES = {
     "0.2.0": "42d2d1697ad3018e013cb1487720c2f215f0c75d",
+    "0.6.1": "627d82d093cf1a65320c892c4b6cefc9b5f3a005",
     "0.6.0": "bb352df2c4f9b5a51a27623e64ee82d6c7d9583a",
 }
 

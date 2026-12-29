@@ -1,3 +1,4 @@
+const { openEditor } = require("./fixtures");
 const { test, expect, PANEL_SCRIPT } = require("./fixtures");
 
 test("JSON filtering preserves selections hidden by the filter", async ({ page }) => {
@@ -25,10 +26,10 @@ test("JSON filtering preserves selections hidden by the filter", async ({ page }
   });
 
   const shadow = page.locator("web-data-assistant-panel").locator(":scope");
-  await shadow.getByRole("button", { name: "Add source" }).click();
+  await openEditor(shadow);
   await shadow.getByLabel("Source name").fill("Weather");
-  await shadow.getByLabel("URL", { exact: true }).fill("https://example.test/weather.json");
-  await shadow.getByRole("button", { name: "Load JSON" }).click();
+  await shadow.getByLabel("Website address", { exact: true }).fill("https://example.test/weather.json");
+  await shadow.getByRole("button", { name: "Show readings" }).click();
 
   const temperatureRow = shadow.locator(".json-row").filter({ hasText: "temperature" });
   await temperatureRow.locator("input[type=checkbox]").check();
