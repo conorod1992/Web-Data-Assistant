@@ -17,21 +17,18 @@ COMPONENT_ROOT = REPO_ROOT / "custom_components" / "web_data_assistant"
 
 def _install_package_stub() -> None:
     """Load helper modules without importing the Home Assistant integration package."""
-    custom_components = sys.modules.setdefault(
-        "custom_components", ModuleType("custom_components")
-    )
-    custom_components.__path__ = [str(REPO_ROOT / "custom_components")]
-
-    package = ModuleType("custom_components.web_data_assistant")
+    # Use a private namespace so collecting these pure helpers cannot replace
+    # the integration that HA imports later in the same pytest process.
+    package = ModuleType("wda_pure_helpers")
     package.__path__ = [str(COMPONENT_ROOT)]
-    sys.modules["custom_components.web_data_assistant"] = package
+    sys.modules["wda_pure_helpers"] = package
 
 
 _install_package_stub()
-const = importlib.import_module("custom_components.web_data_assistant.const")
-models = importlib.import_module("custom_components.web_data_assistant.models")
-extraction = importlib.import_module("custom_components.web_data_assistant.extraction")
-preview = importlib.import_module("custom_components.web_data_assistant.preview")
+const = importlib.import_module("wda_pure_helpers.const")
+models = importlib.import_module("wda_pure_helpers.models")
+extraction = importlib.import_module("wda_pure_helpers.extraction")
+preview = importlib.import_module("wda_pure_helpers.preview")
 
 
 class JsonExtractionTests(unittest.TestCase):

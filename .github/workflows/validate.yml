@@ -65,7 +65,7 @@ jobs:
           node-version: "24"
 
       - name: Install browser test dependencies
-        run: npm install
+        run: npm ci
 
       - name: Install Chromium
         run: npx playwright install --with-deps chromium
@@ -91,30 +91,7 @@ jobs:
         run: python -m pip install -r requirements-test.txt
 
       - name: Run Home Assistant integration tests
-        run: >-
-          python -m pytest -q
-          tests/test_integration.py
-          tests/test_frontend_runtime.py
-          tests/test_source_lifecycle.py
-          tests/test_source_lifecycle_auth.py
-          tests/test_source_lifecycle_rollback.py
-          tests/test_source_repair.py
-          tests/test_selector_options_runtime.py
-          tests/test_config_flow_runtime.py
-          tests/test_scrape_flow_runtime.py
-          tests/test_runtime_semantics.py
-          tests/test_json_attributes_runtime.py
-          tests/test_json_object_preview.py
-          tests/test_native_metadata_runtime.py
-          tests/test_client_http.py
-          tests/test_client_http_content_type.py
-          tests/test_websocket_validation.py
-          tests/test_websocket_json_attributes.py
-          tests/test_websocket_refresh_auth.py
-          tests/test_websocket_preview_auth.py
-          tests/test_websocket_schema.py
-          tests/test_websocket_entity_relations.py
-          --maxfail=1
+        run: python -m pytest -q tests
 
   hassfest:
     name: Home Assistant hassfest

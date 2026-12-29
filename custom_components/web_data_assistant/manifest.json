@@ -14,7 +14,7 @@
   "iot_class": "cloud_polling",
   "issue_tracker": "https://github.com/conorod1992/Web-Data-Assistant/issues",
   "requirements": [
-    "beautifulsoup4==4.13.3"
+    "beautifulsoup4>=4.13.3,<5"
   ],
-  "version": "0.2.0"
+  "version": "0.6.0"
 }
