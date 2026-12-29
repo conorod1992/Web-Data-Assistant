@@ -1,27 +1,45 @@
 # Web Data Assistant
 
-Turn JSON APIs and web pages into Home Assistant sensors. Choose values from a response, check the result, then manage your sources from the sidebar. All readings from one source share a request on each refresh.
+Track a price, the outdoor temperature or whether a shop is open. Copy the value you can see on a website or choose readings from a service. Home Assistant checks for changes and updates your sensors. Readings from the same source share one request.
 
 ## Install and get started
 
-Web Data Assistant 0.6.1 targets Home Assistant 2026.9 or later.
+Web Data Assistant 0.7.0 targets Home Assistant 2026.9 or later.
 
 1. For a tagged release, add [this repository](https://github.com/conorod1992/Web-Data-Assistant) to HACS as a custom integration repository and download Web Data Assistant. To test a branch manually, copy its entire `custom_components/web_data_assistant` folder into your Home Assistant `config/custom_components` directory. The compiled panel is included.
 2. Restart Home Assistant. As an administrator, go to **Settings → Devices & services → Add integration → Web Data Assistant**.
-3. Starting the integration opens access to **Web Data Assistant** in the sidebar. Open the panel and select **Add source**. You can also finish the standard HA setup flow for a simpler selection or a full JSON document.
-4. Choose **JSON / API** or **Web page**, enter a source name and URL, then select readings. Choose **Test readings** to check them before saving. **Create in Home Assistant** validates a fresh response and adds a service device for the source.
+3. This opens standard HA setup and registers **Web Data Assistant** in the sidebar. Select **open the guided setup** for the walkthrough. To continue in Settings, give the website or service a name, choose where the reading appears and paste its address. Tick the connection settings box only if the service requires extra details.
+4. In the sidebar panel, choose **Try an example** to practise with a temperature, price, opening status, weather report or electricity price. The examples use built-in data. They never contact a website or create a sensor.
 
-To try the panel with an existing source, open **Edit**. Your saved settings are available even if the website is offline.
+Already using the integration? Your saved sources stay in place. Select **Edit** to see a source's settings even when the website is offline. **Add a web sensor → Full editor** takes you straight to the complete set of controls.
+
+## Create your first sensor
+
+Select **Add a web sensor**. Start with **On a website** if you normally visit a page to see the reading. Choose **In a data link** if a provider gave you a link to a list of readings. They may call this an API or JSON feed. **Import a setup** opens a file someone shared with you.
+
+<p>
+  <img src="docs/guide-start.png" width="285" alt="The three starting choices in the Home Assistant sidebar panel">
+  <img src="docs/guide-price.png" width="285" alt="Home Assistant suggests Price and GBP for a £12.99 reading and shows the converted value">
+</p>
+
+1. **Find the reading.** Paste the address. For a website, also copy the value as it looks today, for example `14.6 °C`, and choose **Find this value**. For a data link, choose **Show readings**.
+2. **Choose what to track.** Check the text around each website match. For a data link, tick one or more readings. Each becomes a sensor. Use **Follow an item by name** for a location that can move within a list.
+3. **Name your sensor.** Check the suggested name, unit and preview. Use **Reading options** to change how Home Assistant interprets the value. Choose **Check readings** to test a fresh response.
+4. **Review and create.** Confirm the reading and update interval. Open **Change update settings** to rename the source or decide what happens when it goes offline. Select **Create sensor** or **Create sensors**.
+
+After saving, open the sensor to check it in Home Assistant, choose **Add another reading** to reuse the same connection, or select **Done**. Back keeps your selections within the guide. Changing the link or starting a new search can replace them, so the guide asks first. Drafts are temporary. Finish or cancel before leaving the panel.
+
+For more control, open **More ways to set up** in the first two steps. The full editor keeps the connection and chosen readings. It offers the original data tree, grouped readings, calculations and custom matching rules. Use **Test readings** before **Create in Home Assistant**.
 
 ## JSON and API readings
 
-**Load JSON** retrieves a sample through Home Assistant. Browse the tree or search for a path or value. Changing the search keeps your selections. Reloading a sample preserves edited names, units, types and saved paths.
+In the full editor, **Show readings** retrieves a sample through Home Assistant. Browse the tree or search for a path or value. Changing the search keeps your selections. Reloading a sample preserves edited names, units, types and saved paths.
 
 | Mode | Result |
 | --- | --- |
-| Separate sensors | One entity per selected reading. Each can have its own value type, unit and statistics settings. |
-| One sensor + attributes | Choose a reading for the state or use `Loaded`. Give the other fields attribute names. |
-| Import object as attributes | Select the root or a nested object. Each direct field becomes an attribute. Nested objects and arrays stay structured. You can choose a scalar field for the state. |
+| Create a sensor for each value | One entity per selected reading. Each can have its own value type, unit and statistics settings. |
+| Group readings on one sensor | Choose a reading for the state or use `Loaded`. Give the other fields attribute names. |
+| Keep a complete group of data | Select the root or a nested object. Each direct field becomes an attribute. Nested objects and arrays stay structured. You can choose a scalar field for the state. |
 
 **Optional if missing** lets an absent field drop out of the attributes. For example, a weather service can omit `rain` on dry days without interrupting the temperature. New attributes default to optional. Existing required fields stay required until you change them. A missing state or required field makes only its own entity unavailable.
 
@@ -42,11 +60,15 @@ Consider a weather API that returns these rows in a different order each day.
 }
 ```
 
-Open **Pick list items by content or calculate a result** and choose `/stations`. Set **List operation** to **Exactly one**. Enable **Filter by content**, enter `/name` for **Where field**, `Dublin` for **Equals** and `/temperature` for **Return field**. Choose **Number** and set the unit to `°C`. Test the reading. The native result is `14.6`, even when Dublin moves to the first row.
+In the guide, open **Follow an item by name** and choose **Stations**. Identify the items by **Name**, pick **Dublin** and tick **Temperature**. Choose a stable field such as a city or station ID. The guide offers unique, complete identifiers from the sample. Home Assistant verifies that exactly one item matches in the full response.
+
+In the full editor, open **Pick list items by content or calculate a result** and choose `/stations`. Set **List operation** to **Exactly one**. Enable **Filter by content**, enter `/name` for **Where field**, `Dublin` for **Equals** and `/temperature` for **Return field**. Choose **Number** and set the unit to `°C`. Test the reading. The native result is `14.6`, even when Dublin moves to the first row.
 
 Filters use exact, case-sensitive equality on a scalar. An item without the filter field is skipped. **Exactly one** reports zero or multiple matches. **First** and **Last** use response order. **Count** returns zero for an empty selection. **Minimum**, **Maximum**, **Sum** and **Average** require numeric readings. A missing or invalid required operand causes a visible extraction error.
 
 ## Web page readings
+
+For most pages the guide finds the reading automatically. To fine-tune the match, open **Full editor → Web page**.
 
 1. Select **Open page** to inspect the site in another tab. Paste the current text, such as `14.6 °C`, and select **Find matches**. Pasted tabs, repeated spaces and decimals split across markup are supported.
 2. If several elements match, choose by context. Matches are buttons you can reach with Tab and activate with Enter or Space.
@@ -55,7 +77,7 @@ Filters use exact, case-sensitive equality on a scalar. An item without the filt
 
 The setup text helps find the element. Later polls use the stored selector, so the text can change.
 
-**Find embedded data** looks for JSON and JSON-LD script blocks, links, input values, images, dates and metadata in the returned HTML. Select **Use an embedded list** to filter a JSON array inside a script. To read a particular attribute such as `data-price`, enter it with a custom selector under **Advanced selector options** and test the result.
+**Look for hidden data** looks for JSON and JSON-LD script blocks, links, input values, images, dates and metadata in the returned HTML. Select **Use an embedded list** to filter a JSON array inside a script. To read a particular attribute such as `data-price`, enter it with a custom selector under **Change how this value is found** and test the result.
 
 The integration never executes site scripts. If the browser downloads the reading only after the page loads, use the underlying API when available. Sites that require interactive login or browser challenges may not work.
 
@@ -64,7 +86,7 @@ The integration never executes site scripts. If the browser downloads the readin
 | Value type | What HA receives |
 | --- | --- |
 | Text | The extracted text, with a choice of how to handle long states. |
-| Number | A validated number from a JSON number, numeric string or page text. Entering a unit on a text reading switches it to Number. |
+| Number | A validated number from a JSON number, numeric string or page text. To turn text into a number, select **Reading options → Value type → Number**. In the full editor, entering a unit also switches text to Number. |
 | True / false text | A normal sensor whose state is `true` or `false`. |
 | On/off (binary sensor) | A native `binary_sensor` with an optional type such as Door or Motion. |
 | Date | A native date such as `2026-12-29`. |
@@ -90,7 +112,7 @@ HA states have a 255-character limit. The default truncates longer text and keep
 
 ## Requests, dates and credentials
 
-- Under **Advanced request settings**, choose GET or POST, add headers individually or apply a raw JSON object, and keep certificate verification enabled for normal use.
+- In the guide, open **Connection options → Access keys and request settings**. In the full editor use **Advanced request settings**. Choose GET or POST, add headers individually or apply a raw JSON object, and keep certificate verification enabled for normal use.
 - POST detects valid JSON objects and arrays automatically. Choose JSON, form-encoded text, plain text or custom Content-Type explicitly when needed. A configured Content-Type header takes precedence. Enter form bodies already encoded, for example `town=Dublin&day=1`.
 - **Paste cURL or use today’s date** accepts a single literal HTTP(S) request. The importer understands quotes, line continuations, `-X`, `-H`, `-A`, `--url`, `-d`, `--data`, `--data-raw`, `--data-binary` and `--json`. It fills the form locally. It never runs a shell or reads files. Check the URL, headers and body before use.
 - Insert `{today}` in a URL path or query for HA’s local date, or combine `{yyyy}`, `{mm}` and `{dd}`. For example, `https://example.org/prices?day={today}` changes at the first request after local midnight. Other expressions are not evaluated.
@@ -103,20 +125,20 @@ Only HA administrators can use the panel and its WebSocket commands. Source card
 
 **Export** opens a review of a versioned JSON recipe. It includes names, extraction rules, filters, method, body format and polling preferences. It omits the entire URL, headers, body, certificate override, entry ID and fetched samples. Review your own names, paths, filters and custom selectors for private information before downloading or sharing.
 
-**Import** accepts a file or pasted recipe. Review opens a new draft with a blank address and certificate verification enabled. Supply your own URL, credentials and any required body. Import alone makes no request and changes no saved entry. Use **Duplicate** for a private copy on the same HA instance that retains the request settings.
+**Import** accepts a file or text under **Paste or inspect setup text**. **Review import** opens a new draft with a blank address and certificate verification enabled. Supply your own URL, credentials and any required body. Import alone makes no request and changes no saved entry. Use **Duplicate** for a private copy on the same HA instance that retains the request settings.
 
 ## Managing and troubleshooting sources
 
-The source list shows live HA values. Select a reading for its HA details or the status badge for the diagnostic entity. The panel checks source health every 15 seconds while the list is visible. **Refresh now** and **Try now** wait for a new poll.
+The source list shows live HA values. Select a reading for its HA details or the status badge for the diagnostic entity. Each card shows the last successful update and estimates the next check from the most recent attempt and the update interval. HA may adjust the actual schedule. The panel checks source health every 15 seconds while the list is visible. **Refresh now** and **Try now** wait for a new poll. **More actions (•••)** contains **Duplicate**, **Export** and **Delete**. Open **Technical details** for the original error.
 
 | Symptom | What to do |
 | --- | --- |
 | HTTP 401 | Open **Edit** and replace the expired or missing key or credentials. |
 | HTTP 403 | Check access permissions. The site may block requests from Home Assistant. |
 | HTTP 404 | Check whether the endpoint or page moved. Update the URL in **Edit**. |
-| One broken path or selector | Use **Repair** to choose and verify its replacement. Other broken readings will not block that repair. |
+| One broken path or selector | Use **Fix reading** to choose and verify its replacement. Other broken readings will not block that repair. |
 | Missing attribute, list or embedded reading | Use **Edit** to update or remove the saved path, mark an attribute optional, or change the list rule. |
-| Source cannot be verified yet | In **Edit**, enable **Save without live verification**. HA still checks the structure, request settings, selectors and sensor metadata. Check the card after reloading. |
+| Source cannot be verified yet | In **Edit**, enable **Save now and reconnect later**. HA still checks the structure, request settings, selectors and sensor metadata. Check the card after reloading. |
 
 New sources, copies, imports and normal edits are verified against a fresh response. A failed edit or repair reload restores the saved settings and reports the failure near Save. Retaining a sensor key on the same HA platform preserves its unique ID. Moving between a sensor and a binary sensor changes the HA domain. Removing a reading cleans up its registry entry after the new configuration loads. **Delete** removes the entire source after confirmation.
 
