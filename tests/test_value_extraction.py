@@ -20,6 +20,8 @@ from custom_components.web_data_assistant.values import convert_value, parse_num
         ("14.6 °C", "°C", "auto", 14.6),
         ("−4,2°C", "°C", "auto", -4.2),
         ("£1,234.56", "GBP", "auto", 1234.56),
+        ("€1.234,56", "EUR/kWh", "auto", 1234.56),
+        ("$99", "CAD", "auto", 99),
         ("1.234,56 €", None, "auto", 1234.56),
         ("1 234,56", None, "auto", 1234.56),
         ("87%", "%", "auto", 87),
@@ -255,3 +257,28 @@ def test_nonfinite_embedded_data_fails_safely():
     result = extract_html_entities(html, [reading])
     assert "x" in result.extraction_errors
     assert "NaN" not in result.extraction_errors["x"]
+
+
+@pytest.mark.parametrize(
+    ("raw", "unit"),
+    [
+        ("£12.5", "°C"),
+        ("1.234,56 €", "GBP"),
+        ("$12", "€"),
+        ("£12.5", "%"),
+        ("£12.5", "PPM"),
+        ("$10", "CHF"),
+    ],
+)
+def test_currency_never_becomes_a_different_measurement(raw, unit):
+    with pytest.raises(ValueError, match="currency"):
+        parse_number(raw, unit)
+
+
+def test_inline_word_fragments_and_block_separators_round_trip():
+    html = "<div><p>Temper<span>ature</span><br>now</p><p>Partly<br>cloudy</p></div>"
+    for text in ("Temperature now", "Partly cloudy", "Temperature now Partly cloudy"):
+        (match,) = find_html_text_matches(html, text)
+        assert match.text == text
+        reading = Entity("x", "Reading", selector=match.selector, index=match.index)
+        assert extract_html_entities(html, [reading]).values["x"] == text

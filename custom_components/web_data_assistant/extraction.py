@@ -22,6 +22,24 @@ from .models import (
 from .selector_candidates import SelectorGenerator
 from .values import attribute_names, convert_value, parse_number
 
+_TEXT_BREAKS = {
+    "br",
+    "div",
+    "p",
+    "li",
+    "section",
+    "article",
+    "tr",
+    "td",
+    "th",
+    "hr",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+}
 _NON_VISIBLE_TEXT_TAGS = {"head", "script", "style", "template", "noscript"}
 
 
@@ -125,10 +143,30 @@ def _normalise_text(value: str) -> str:
     return " ".join(value.split()).strip()
 
 
-def _visible_text(tag: Tag) -> str:
-    """Keep contiguous decimals split across markup without joining unrelated words."""
-    text = _normalise_text(tag.get_text(" ", strip=True))
+def _joined_text(chunks: list[str]) -> str:
+    """Normalise pasted whitespace and decimals separated by presentation markup."""
+    text = _normalise_text("".join(chunks))
     return re.sub(r"(?<=\d) (?=[.,]\d)|(?<=\d[.,]) (?=\d)", "", text)
+
+
+def _visible_text(tag: Tag) -> str:
+    """Keep inline fragments together, adding spaces only at actual boundaries."""
+    chunks: list[str] = []
+    pending = list(reversed(tag.contents))
+    while pending:
+        child = pending.pop()
+        if child is None:
+            chunks.append(" ")
+        elif isinstance(child, Tag):
+            if child.name in _NON_VISIBLE_TEXT_TAGS:
+                continue
+            if child.name in _TEXT_BREAKS:
+                chunks.append(" ")
+                pending.append(None)
+            pending.extend(reversed(child.contents))
+        elif type(child) is NavigableString:
+            chunks.append(str(child))
+    return _joined_text(chunks)
 
 
 def _smallest_text_matches(soup: BeautifulSoup, search_text: str) -> list[Tag]:
@@ -150,7 +188,7 @@ def _smallest_text_matches(soup: BeautifulSoup, search_text: str) -> list[Tag]:
             if not matched and chunks:
                 spaced = _normalise_text(" ".join(chunks)).casefold()
                 if needle in spaced or (
-                    len(chunks) > 1 and needle in _normalise_text("".join(chunks)).casefold()
+                    len(chunks) > 1 and needle in _joined_text(chunks).casefold()
                 ):
                     matches.append(tag)
                     matched = True
@@ -158,7 +196,11 @@ def _smallest_text_matches(soup: BeautifulSoup, search_text: str) -> list[Tag]:
             if matched:
                 stack[-1] = parent, siblings, [], True
             elif not already_matched:
+                if tag.name in _TEXT_BREAKS:
+                    parts.append(" ")
                 parts.extend(chunks)
+                if tag.name in _TEXT_BREAKS:
+                    parts.append(" ")
         elif type(child) is NavigableString and not matched and tag is not soup:
             chunks.append(str(child))
     return matches

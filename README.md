@@ -72,7 +72,7 @@ The integration never executes site scripts. If the browser downloads the readin
 
 Boolean readings accept `1/0`, `true/false`, `yes/no`, `on/off`, `open/closed` and `active/inactive`. Unrecognised values become extraction errors.
 
-**Number format** uses the same conversion during preview, validation and polling. Enter the matching source unit to remove its suffix. Currency symbols, a minus sign and grouped digits are supported. The number shown beside the field is the native reading. HA can display it in a different unit.
+**Number format** uses the same conversion during preview, validation and polling. Enter the matching source unit to remove its suffix. For prices, use the matching currency symbol or a recognised code such as `GBP`, `EUR` or `USD`. A price cannot be converted into a different currency or measurement. Minus signs and grouped digits are supported. The number shown beside the field is the native reading. HA can display it in a different unit.
 
 | Source text | Setting | Native number |
 | --- | --- | --- |

@@ -20,6 +20,31 @@ from .const import (
 from .models import WebDataEntityConfig
 
 _INVALID_NUMBER = "Expected a finite number. Check the unit and number format."
+# A symbol may be shared by several currencies. Never attach a conflicting
+# measurement unit to a price or silently convert one currency to another.
+_CURRENCY_SYMBOLS = {
+    "EUR": "€",
+    "GBP": "£",
+    "USD": "$",
+    "CAD": "$",
+    "AUD": "$",
+    "NZD": "$",
+    "HKD": "$",
+    "SGD": "$",
+    "MXN": "$",
+    "TWD": "$",
+    "JPY": "¥",
+    "CNY": "¥",
+    "INR": "₹",
+    "KRW": "₩",
+    "RUB": "₽",
+    "TRY": "₺",
+    "THB": "฿",
+    "UAH": "₴",
+    "ILS": "₪",
+    "VND": "₫",
+    "PHP": "₱",
+}
 _GROUP = re.compile(r"[0-9]{1,3}(?: [0-9]{3})+")
 # HA and integration attributes must never be supplied by a remote document.
 _RESERVED = {
@@ -74,10 +99,17 @@ def _normalise_number(text: str, unit: str | None, fmt: str) -> str:
     sign = ""
     if text.startswith(("+", "-")):
         sign, text = text[0], text[1:].lstrip()
+    symbol = None
     if text and unicodedata.category(text[0]) == "Sc":
-        text = text[1:].lstrip()
+        symbol, text = text[0], text[1:].lstrip()
     elif text and unicodedata.category(text[-1]) == "Sc":
-        text = text[:-1].rstrip()
+        symbol, text = text[-1], text[:-1].rstrip()
+    if symbol and unit:
+        currency = unit.partition("/")[0].strip()
+        if currency != symbol and _CURRENCY_SYMBOLS.get(currency) != symbol:
+            raise ValueError(
+                "Check the currency symbol and unit. Currency conversion is not supported."
+            )
     if not sign and text.startswith(("+", "-")):
         sign, text = text[0], text[1:].lstrip()
     parts = re.fullmatch(r"([0-9., ]+)([eE][+-]?[0-9]{1,3})?", text)
