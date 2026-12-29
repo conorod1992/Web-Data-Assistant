@@ -1,8 +1,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
-const { test, expect } = require("@playwright/test");
+const { test, expect, FRONTEND } = require("./fixtures");
 
-const FRONTEND = path.resolve(__dirname, "../custom_components/web_data_assistant/frontend");
 const PREFIX = "/web_data_assistant/frontend/";
 const candidates = [
   { selector: "#weather a", index: 0, match_count: 1, stability: "strong", strategy: "ancestor", reason: "Anchored inside the weather section." },

@@ -1,10 +1,4 @@
-const path = require("node:path");
-const { test, expect } = require("@playwright/test");
-
-const PANEL_SCRIPT = path.resolve(
-  __dirname,
-  "../custom_components/web_data_assistant/frontend/web-data-assistant-panel.js"
-);
+const { test, expect, PANEL_SCRIPT } = require("./fixtures");
 
 test("loading JSON requires both source name and URL before any request", async ({ page }) => {
   await page.setContent("<web-data-assistant-panel></web-data-assistant-panel>");
