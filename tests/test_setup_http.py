@@ -137,17 +137,20 @@ async def test_stale_wizard_steps_and_invalid_selection_recover(hass):
 
 async def test_whitespace_and_length_limits_for_setup_fields(hass):
     """Serialization must preserve server-side trimming and length checks."""
+    assert await async_setup_component(hass, DOMAIN, {})
     flow = WebDataAssistantConfigFlow()
     flow.hass = hass
     flow._source = {"source_name": "Station"}
     flow._response_text = "<p>Temp</p>"
     details = await flow.async_step_scrape_search({"search_text": "Temp"})
     for result, name, limit in [
+        (await flow.async_step_user(), "source_name", 100),
         (await flow.async_step_scrape_search(), "search_text", 500),
         (details, "sensor_name", 100),
     ]:
         schema = result["data_schema"]
         assert schema({name: " x "})[name] == "x"
+        assert schema({name: "  " + "x" * limit + "  "})[name] == "x" * limit
         for value in ("  ", "x" * (limit + 1)):
             with pytest.raises(vol.Invalid):
                 schema({name: value})
