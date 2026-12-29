@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from unittest.mock import AsyncMock, patch
 
+import pytest
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from pytest_homeassistant_custom_component.common import MockConfigEntry
@@ -79,7 +80,7 @@ async def test_list_sources_reports_repairable_extraction_issue_without_secrets(
 
     assert message["success"] is True
     source = message["result"]["sources"][0]
-    assert source["url"] == "https://example.test/weather"
+    assert source["url"] == "https://example.test"
     assert source["extraction_error_count"] == 1
     assert source["extraction_issues"] == [
         {
@@ -139,9 +140,7 @@ async def test_repair_json_entity_updates_only_selected_path_and_preserves_ident
         temperature_id = registry.async_get_entity_id(
             "sensor", DOMAIN, f"{entry.entry_id}_temperature"
         )
-        humidity_id = registry.async_get_entity_id(
-            "sensor", DOMAIN, f"{entry.entry_id}_humidity"
-        )
+        humidity_id = registry.async_get_entity_id("sensor", DOMAIN, f"{entry.entry_id}_humidity")
         assert temperature_id is not None
         assert humidity_id is not None
 
@@ -169,16 +168,11 @@ async def test_repair_json_entity_updates_only_selected_path_and_preserves_ident
 
     registry = er.async_get(hass)
     assert (
-        registry.async_get_entity_id(
-            "sensor", DOMAIN, f"{entry.entry_id}_temperature"
-        )
+        registry.async_get_entity_id("sensor", DOMAIN, f"{entry.entry_id}_temperature")
         == temperature_id
     )
     assert (
-        registry.async_get_entity_id(
-            "sensor", DOMAIN, f"{entry.entry_id}_humidity"
-        )
-        == humidity_id
+        registry.async_get_entity_id("sensor", DOMAIN, f"{entry.entry_id}_humidity") == humidity_id
     )
 
     temperature_state = hass.states.get(temperature_id)
@@ -259,9 +253,7 @@ async def test_repair_scrape_entity_replaces_selector_and_preserves_identity(
 
     registry = er.async_get(hass)
     assert (
-        registry.async_get_entity_id(
-            "sensor", DOMAIN, f"{entry.entry_id}_service_status"
-        )
+        registry.async_get_entity_id("sensor", DOMAIN, f"{entry.entry_id}_service_status")
         == entity_id
     )
     state = hass.states.get(entity_id)
@@ -429,7 +421,9 @@ async def test_invalid_repair_does_not_change_stored_extraction(
     assert stored.data[CONF_ENTITIES][0][CONF_PATH] == "/old/humidity"
 
 
+@pytest.mark.parametrize("failure", ["false", "exception", "both_reloads"])
 async def test_repair_restores_previous_extraction_when_reload_fails(
+    failure: str,
     hass: HomeAssistant,
     hass_ws_client,
 ) -> None:
@@ -468,6 +462,8 @@ async def test_repair_restores_previous_extraction_when_reload_fails(
         async def reload_with_first_failure(entry_id: str) -> bool:
             nonlocal reload_calls
             reload_calls += 1
+            if failure == "both_reloads" or (failure == "exception" and reload_calls == 1):
+                raise RuntimeError("sensitive failed reload")
             if reload_calls == 1:
                 return False
             return await real_reload(entry_id)
@@ -492,6 +488,10 @@ async def test_repair_restores_previous_extraction_when_reload_fails(
 
     assert message["success"] is False
     assert message["error"]["code"] == "reload_failed"
+    assert "sensitive" not in str(message)
+    assert ("Check Home Assistant's logs" in message["error"]["message"]) is (
+        failure == "both_reloads"
+    )
     restored = hass.config_entries.async_get_entry(entry.entry_id)
     assert restored is not None
     assert restored.data[CONF_ENTITIES][0][CONF_PATH] == "/old/humidity"

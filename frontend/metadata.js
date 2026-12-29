@@ -1,0 +1,125 @@
+// Heuristics only. The HA backend checks the native class/unit/state-class combination.
+export const classes = [
+  ["temperature", "Temperature"],
+  ["humidity", "Humidity"],
+  ["atmospheric_pressure", "Atmospheric pressure"],
+  ["pressure", "Pressure"],
+  ["power", "Power"],
+  ["apparent_power", "Apparent power"],
+  ["reactive_power", "Reactive power"],
+  ["power_factor", "Power factor"],
+  ["energy", "Energy"],
+  ["voltage", "Voltage"],
+  ["current", "Current"],
+  ["frequency", "Frequency"],
+  ["battery", "Battery"],
+  ["signal_strength", "Signal strength"],
+  ["illuminance", "Illuminance"],
+  ["moisture", "Moisture"],
+  ["wind_speed", "Wind speed"],
+  ["speed", "Speed"],
+  ["distance", "Distance"],
+  ["duration", "Duration"],
+  ["precipitation", "Precipitation"],
+  ["precipitation_intensity", "Precipitation intensity"],
+  ["data_rate", "Data rate"],
+  ["weight", "Weight"],
+  ["volume", "Volume"],
+  ["volume_flow_rate", "Volume flow rate"],
+  ["carbon_dioxide", "Carbon dioxide"],
+  ["carbon_monoxide", "Carbon monoxide"],
+  ["pm1", "PM1"],
+  ["pm25", "PM2.5"],
+  ["pm10", "PM10"],
+];
+
+export const statistics = {
+  measurement: "Measurement",
+  measurement_angle: "Angle measurement",
+  total: "Total",
+  total_increasing: "Total increasing",
+};
+
+export function suggest(row) {
+  const { path, name } = row;
+  const unit = (row.unit || "").trim();
+  const item = row.sample;
+  const unitLower = unit.toLowerCase();
+  const text = [item?.display_path || path || "", name || "", unit]
+    .join(" ")
+    .toLowerCase()
+    .replaceAll("_", " ")
+    .replaceAll("-", " ");
+
+  let deviceClass = "";
+  if (/apparent\s*power/.test(text) || /(^|\s)(mva|va|kva)(\s|$)/i.test(unit))
+    deviceClass = "apparent_power";
+  else if (/reactive\s*power/.test(text) || /(^|\s)(mvar|var|kvar)(\s|$)/i.test(unit))
+    deviceClass = "reactive_power";
+  else if (/power\s*factor/.test(text)) deviceClass = "power_factor";
+  else if (
+    /temperature|\btemp\b|dew\s*point|feels\s*like/.test(text) ||
+    ["°c", "°f", "k"].includes(unitLower)
+  )
+    deviceClass = "temperature";
+  else if (/humidity/.test(text)) deviceClass = "humidity";
+  else if (/battery/.test(text) && (unit === "%" || !unit)) deviceClass = "battery";
+  else if (/(atmospheric|barometric|sea\s*level)/.test(text) && /pressure/.test(text))
+    deviceClass = "atmospheric_pressure";
+  else if (/pressure/.test(text) || /^(mbar|cbar|bar|mpa|pa|hpa|kpa|inhg|psi)$/i.test(unit))
+    deviceClass = "pressure";
+  else if (/voltage|\bvolt\b/.test(text) || /^(mv|v|kv)$/i.test(unit)) deviceClass = "voltage";
+  else if (/electric\s*current|amperage|\bamps?\b/.test(text) || /^(ma|a|ka)$/i.test(unit))
+    deviceClass = "current";
+  else if (/frequency/.test(text) || /^(mhz|hz|khz|ghz)$/i.test(unit)) deviceClass = "frequency";
+  else if (
+    /\benergy\b|power\s*consumption|electricity\s*consumption/.test(text) ||
+    /^(mwh|wh|kwh|gwh|j|kj|mj|gj)$/i.test(unit)
+  )
+    deviceClass = "energy";
+  else if (/\bpower\b/.test(text) || /^(mw|w|kw|mw|gw)$/i.test(unit)) deviceClass = "power";
+  else if (/wind\s*speed/.test(text)) deviceClass = "wind_speed";
+  else if (/\bspeed\b/.test(text) || /^(m\/s|km\/h|mph|kn)$/i.test(unit)) deviceClass = "speed";
+  else if (/rssi|signal\s*strength/.test(text) || /^(db|dbm)$/i.test(unit))
+    deviceClass = "signal_strength";
+  else if (/illuminance|\blux\b/.test(text) || /^lx$/i.test(unit)) deviceClass = "illuminance";
+  else if (/moisture/.test(text)) deviceClass = "moisture";
+  else if (/precipitation\s*(rate|intensity)|rain\s*rate/.test(text) || /^(mm\/h|in\/h)$/i.test(unit))
+    deviceClass = "precipitation_intensity";
+  else if (/precipitation|rainfall/.test(text)) deviceClass = "precipitation";
+  else if (/data\s*rate|bitrate|bandwidth/.test(text) || /(bit|byte)s?\/s$/i.test(unit))
+    deviceClass = "data_rate";
+  else if (/\bdistance\b/.test(text)) deviceClass = "distance";
+  else if (/duration|elapsed/.test(text)) deviceClass = "duration";
+  else if (/\bweight\b/.test(text)) deviceClass = "weight";
+  else if (/flow\s*rate/.test(text)) deviceClass = "volume_flow_rate";
+  else if (/\bvolume\b/.test(text) && /^(ml|l|m³|ft³|gal)$/i.test(unit)) deviceClass = "volume";
+  else if (/carbon\s*dioxide|\bco2\b/.test(text)) deviceClass = "carbon_dioxide";
+  else if (/carbon\s*monoxide|\bco\b/.test(text)) deviceClass = "carbon_monoxide";
+  else if (/\bpm2[._ ]?5\b/.test(text)) deviceClass = "pm25";
+  else if (/\bpm10\b/.test(text)) deviceClass = "pm10";
+  else if (/\bpm1\b/.test(text)) deviceClass = "pm1";
+
+  if (unit.trim() && (deviceClass === "humidity" || deviceClass === "battery") && unit.trim() !== "%")
+    deviceClass = "";
+  const totalWords = /\b(total|cumulative|lifetime|meter|consumed|consumption)\b/.test(text);
+  const netWords = /\b(net|balance)\b/.test(text);
+  let stateClass = "";
+  if (["energy", "gas", "water"].includes(deviceClass) && totalWords) stateClass = "total_increasing";
+  else if (["energy", "gas", "water", "monetary"].includes(deviceClass) && netWords)
+    stateClass = "total";
+  else if (deviceClass && !["energy", "gas", "water", "monetary", "precipitation"].includes(deviceClass))
+    stateClass = "measurement";
+
+  return { deviceClass, stateClass };
+}
+
+export function resolved(row) {
+  if (row.value_type !== "number") return {};
+  const hint = suggest(row);
+  const choice = (key, auto) =>
+    row[key] === "none" ? undefined : !row[key] || row[key] === "auto" ? auto : row[key];
+  const device = choice("device_class", row.unit?.trim() ? hint.deviceClass : "");
+  const state = choice("state_class", device && device === hint.deviceClass ? hint.stateClass : "");
+  return { ...(device ? { device_class: device } : {}), ...(state ? { state_class: state } : {}) };
+}

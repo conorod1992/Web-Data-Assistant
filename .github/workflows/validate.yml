@@ -39,13 +39,9 @@ jobs:
 
       - name: Check frontend JavaScript syntax
         run: |
-          node --check custom_components/web_data_assistant/frontend/web-data-assistant-panel.js
-          node --check custom_components/web_data_assistant/frontend/source-lifecycle.js
-          node --check custom_components/web_data_assistant/frontend/source-repair.js
-          node --check custom_components/web_data_assistant/frontend/source-setup-ux.js
-          node --check custom_components/web_data_assistant/frontend/source-json-ux.js
-          node --check custom_components/web_data_assistant/frontend/source-selector-ux.js
-          node --check custom_components/web_data_assistant/frontend/web-data-assistant-panel-entry.js
+          for file in frontend/*.js custom_components/web_data_assistant/frontend/*.js; do
+            node --input-type=module --check < "$file"
+          done
 
       - name: Run pure helper tests
         run: |
@@ -65,7 +61,10 @@ jobs:
           node-version: "24"
 
       - name: Install browser test dependencies
-        run: npm install
+        run: npm ci
+
+      - name: Verify the shipped panel matches its source
+        run: npm run check:build
 
       - name: Install Chromium
         run: npx playwright install --with-deps chromium
@@ -91,30 +90,37 @@ jobs:
         run: python -m pip install -r requirements-test.txt
 
       - name: Run Home Assistant integration tests
-        run: >-
-          python -m pytest -q
-          tests/test_integration.py
-          tests/test_frontend_runtime.py
-          tests/test_source_lifecycle.py
-          tests/test_source_lifecycle_auth.py
-          tests/test_source_lifecycle_rollback.py
-          tests/test_source_repair.py
-          tests/test_selector_options_runtime.py
-          tests/test_config_flow_runtime.py
-          tests/test_scrape_flow_runtime.py
-          tests/test_runtime_semantics.py
-          tests/test_json_attributes_runtime.py
-          tests/test_json_object_preview.py
-          tests/test_native_metadata_runtime.py
-          tests/test_client_http.py
-          tests/test_client_http_content_type.py
-          tests/test_websocket_validation.py
-          tests/test_websocket_json_attributes.py
-          tests/test_websocket_refresh_auth.py
-          tests/test_websocket_preview_auth.py
-          tests/test_websocket_schema.py
-          tests/test_websocket_entity_relations.py
-          --maxfail=1
+        run: python -m pytest -q tests
+
+  cold-start:
+    name: HA ${{ matrix.ha }} with Scrape, Chromium and offline restarts
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        ha: ["2026.10.0", "2026.11.1", "2026.12.0"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Resolve this integration alongside HA's own Scrape requirements
+        run: |
+          python -m pip install homeassistant==${{ matrix.ha }}
+          python ci/ha_requirements.py > "$RUNNER_TEMP/ha-extras.txt"
+          python -m pip install -r "$RUNNER_TEMP/ha-extras.txt"
+          python -m pip check
+      - name: Install Chromium
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium --only-shell
+      - name: Exercise the deployed panel and cold-start twice without the upstream
+        run: python ci/ha_smoke.py
+        env:
+          WDA_BROWSER: "1"
 
   hassfest:
     name: Home Assistant hassfest

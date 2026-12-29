@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
+import json
+import re
 from collections.abc import Iterator
+from math import fsum
 from typing import Any
 
-from bs4 import BeautifulSoup, Tag
 import soupsieve
+from bs4 import BeautifulSoup, NavigableString, Tag
 
 from .const import MAX_HTML_MATCHES, MAX_JSON_DISCOVERY_VALUES, MAX_PREVIEW_LENGTH
+from .json_data import load_json
 from .models import (
     ExtractionResult,
     HtmlMatch,
@@ -16,7 +20,26 @@ from .models import (
     WebDataEntityConfig,
 )
 from .selector_candidates import SelectorGenerator
+from .values import attribute_names, convert_value, parse_number
 
+_TEXT_BREAKS = {
+    "br",
+    "div",
+    "p",
+    "li",
+    "section",
+    "article",
+    "tr",
+    "td",
+    "th",
+    "hr",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+}
 _NON_VISIBLE_TEXT_TAGS = {"head", "script", "style", "template", "noscript"}
 
 
@@ -39,46 +62,47 @@ def _unescape_pointer_part(part: str) -> str:
 
 def _iter_json_scalars(data: Any) -> Iterator[JsonCandidate]:
     """Yield every scalar value in a JSON document without applying a UI cap."""
-    def walk(value: Any, pointer: str, display: str) -> Iterator[JsonCandidate]:
+
+    # Iterate lazily so previewing a large array uses only one frame per level
+    # and does not have to build every pointer before the 250-value cutoff.
+    stack = [iter([(data, "", "")])]
+
+    def children(value: Any, pointer: str, display: str):
         if isinstance(value, dict):
             for key, child in value.items():
                 part = _escape_pointer_part(str(key))
-                child_pointer = f"{pointer}/{part}"
-                child_display = f"{display}.{key}" if display else str(key)
-                yield from walk(child, child_pointer, child_display)
-            return
-
-        if isinstance(value, list):
+                yield child, f"{pointer}/{part}", f"{display}.{key}" if display else str(key)
+        else:
             for index, child in enumerate(value):
-                child_pointer = f"{pointer}/{index}"
-                child_display = f"{display}[{index}]" if display else f"[{index}]"
-                yield from walk(child, child_pointer, child_display)
-            return
+                yield child, f"{pointer}/{index}", f"{display}[{index}]"
 
-        yield JsonCandidate(
-            path=pointer or "",
-            value=value,
-            display_path=display or "(root)",
-            preview=_preview(value),
-        )
-
-    yield from walk(data, "", "")
+    while stack:
+        frame = next(stack[-1], None)
+        if frame is None:
+            stack.pop()
+            continue
+        value, pointer, display = frame
+        if isinstance(value, (list, dict)):
+            stack.append(children(value, pointer, display))
+        else:
+            yield JsonCandidate(
+                path=pointer, value=value, display_path=display or "(root)", preview=_preview(value)
+            )
 
 
 def discover_json_candidates(data: Any) -> tuple[list[JsonCandidate], bool]:
     """Return capped JSON candidates plus whether additional values were omitted."""
     candidates: list[JsonCandidate] = []
     iterator = _iter_json_scalars(data)
-    for _ in range(MAX_JSON_DISCOVERY_VALUES + 1):
-        try:
-            candidate = next(iterator)
-        except StopIteration:
+    truncated = False
+    for candidate in iterator:
+        if len(candidates) == MAX_JSON_DISCOVERY_VALUES:
+            truncated = True
             break
+        if len(candidate.path) > 2000 or candidate.path.count("/") > 100:
+            truncated = True
+            continue
         candidates.append(candidate)
-
-    truncated = len(candidates) > MAX_JSON_DISCOVERY_VALUES
-    if truncated:
-        candidates.pop()
     return candidates, truncated
 
 
@@ -100,6 +124,8 @@ def resolve_json_pointer(data: Any, pointer: str) -> Any:
         part = _unescape_pointer_part(raw_part)
         if isinstance(current, list):
             try:
+                if not re.fullmatch(r"0|[1-9][0-9]*", part):
+                    raise ValueError
                 current = current[int(part)]
             except (ValueError, IndexError) as err:
                 raise KeyError(f"Array item {part!r} was not found") from err
@@ -117,35 +143,66 @@ def _normalise_text(value: str) -> str:
     return " ".join(value.split()).strip()
 
 
-def _tag_is_visible_text_candidate(tag: Tag) -> bool:
-    """Return whether an element can reasonably represent visible page text."""
-    if tag.name in _NON_VISIBLE_TEXT_TAGS:
-        return False
-    return not any(
-        isinstance(parent, Tag) and parent.name in _NON_VISIBLE_TEXT_TAGS
-        for parent in tag.parents
-    )
+def _joined_text(chunks: list[str]) -> str:
+    """Normalise pasted whitespace and decimals separated by presentation markup."""
+    text = _normalise_text("".join(chunks))
+    return re.sub(r"(?<=\d) (?=[.,]\d)|(?<=\d[.,]) (?=\d)", "", text)
 
 
-def _tag_matches_text(tag: Tag, search_text: str) -> bool:
-    """Return whether a visible candidate tag contains the requested text."""
-    if not _tag_is_visible_text_candidate(tag):
-        return False
-    text = _normalise_text(tag.get_text(" ", strip=True))
-    return search_text.casefold() in text.casefold()
+def _visible_text(tag: Tag) -> str:
+    """Keep inline fragments together, adding spaces only at actual boundaries."""
+    chunks: list[str] = []
+    pending = list(reversed(tag.contents))
+    while pending:
+        child = pending.pop()
+        if child is None:
+            chunks.append(" ")
+        elif isinstance(child, Tag):
+            if child.name in _NON_VISIBLE_TEXT_TAGS:
+                continue
+            if child.name in _TEXT_BREAKS:
+                chunks.append(" ")
+                pending.append(None)
+            pending.extend(reversed(child.contents))
+        elif type(child) is NavigableString:
+            chunks.append(str(child))
+    return _joined_text(chunks)
 
 
 def _smallest_text_matches(soup: BeautifulSoup, search_text: str) -> list[Tag]:
-    """Find the smallest visible elements whose text contains the requested value."""
+    """Visit each subtree once, skipping hidden branches and matching ancestors."""
+    needle = _normalise_text(search_text).casefold()
     matches: list[Tag] = []
-    for tag in soup.find_all(True):
-        if not _tag_matches_text(tag, search_text):
-            continue
-        if any(_tag_matches_text(child, search_text) for child in tag.find_all(True, recursive=False)):
-            continue
-        matches.append(tag)
-        if len(matches) >= MAX_HTML_MATCHES:
-            break
+    # Each frame contains visible text chunks and a flag for a matched child.
+    stack = [(soup, iter(soup.children), [], False)]
+    while stack and len(matches) < MAX_HTML_MATCHES:
+        tag, children, chunks, matched = stack[-1]
+        child = next(children, None)
+        if isinstance(child, Tag):
+            if child.name not in _NON_VISIBLE_TEXT_TAGS:
+                stack.append((child, iter(child.children), [], False))
+        elif child is None:
+            stack.pop()
+            if not stack:
+                break
+            if not matched and chunks:
+                spaced = _normalise_text(" ".join(chunks)).casefold()
+                if needle in spaced or (
+                    len(chunks) > 1 and needle in _joined_text(chunks).casefold()
+                ):
+                    matches.append(tag)
+                    matched = True
+            parent, siblings, parts, already_matched = stack[-1]
+            if matched:
+                stack[-1] = parent, siblings, [], True
+            elif not already_matched:
+                if tag.name in _TEXT_BREAKS:
+                    parts.append(" ")
+                parts.extend(chunks)
+                if tag.name in _TEXT_BREAKS:
+                    parts.append(" ")
+        elif type(child) is NavigableString and not matched and tag is not soup:
+            chunks.append(str(child))
     return matches
 
 
@@ -155,6 +212,8 @@ def _context_for_tag(tag: Tag) -> str:
     for _ in range(3):
         parent = current.parent if current else None
         if not isinstance(parent, Tag):
+            break
+        if len(parent.contents) > 100:
             break
         text = _normalise_text(parent.get_text(" ", strip=True))
         if text and text != _normalise_text(tag.get_text(" ", strip=True)):
@@ -169,7 +228,7 @@ def find_html_text_matches(html: str, search_text: str) -> list[HtmlMatch]:
         return []
 
     soup = BeautifulSoup(html, "html.parser")
-    generator = SelectorGenerator(soup)
+    generator = SelectorGenerator(soup, large=len(html) > 250_000)
     matches: list[HtmlMatch] = []
     for tag in _smallest_text_matches(soup, search_text.strip()):
         candidates = generator.candidates(tag)
@@ -178,7 +237,7 @@ def find_html_text_matches(html: str, search_text: str) -> list[HtmlMatch]:
             HtmlMatch(
                 selector=recommended.selector,
                 index=recommended.index,
-                text=_preview(_normalise_text(tag.get_text(" ", strip=True))),
+                text=_preview(_visible_text(tag)),
                 context=_context_for_tag(tag),
                 tag=tag.name,
                 candidates=[candidate.as_dict() for candidate in candidates],
@@ -191,7 +250,7 @@ def validate_html_selector(selector: str) -> None:
     """Check custom syntax in an executor before doing a network request."""
     try:
         soupsieve.compile(selector)
-    except soupsieve.SelectorSyntaxError as err:
+    except (soupsieve.SelectorSyntaxError, NotImplementedError, RecursionError, ValueError) as err:
         raise ValueError("Invalid CSS selector. Check its syntax.") from err
 
 
@@ -203,7 +262,7 @@ def _selected_html_tag(
 ) -> tuple[Tag, int]:
     try:
         matches = soup.select(selector)
-    except soupsieve.SelectorSyntaxError as err:
+    except (soupsieve.SelectorSyntaxError, NotImplementedError, RecursionError, ValueError) as err:
         raise ValueError("Invalid CSS selector. Check its syntax.") from err
     if expected_match_count is not None and len(matches) != expected_match_count:
         raise ValueError(
@@ -211,9 +270,7 @@ def _selected_html_tag(
             "Repair the selection to avoid reading a different element."
         )
     if index < 0 or index >= len(matches):
-        raise KeyError(
-            f"Selector {selector!r} returned {len(matches)} elements; index {index} is unavailable"
-        )
+        raise KeyError(f"Selector returned {len(matches)} elements. Index {index} is unavailable.")
     return matches[index], len(matches)
 
 
@@ -225,11 +282,14 @@ def _html_tag_value(selected: Tag, attribute: str | None = None) -> str:
         if isinstance(value, list):
             return " ".join(str(item) for item in value)
         return str(value)
-    return _normalise_text(selected.get_text(" ", strip=True))
+    return _visible_text(selected)
 
 
 def preview_html_selector(
-    html: str, selector: str, index: int = 0, attribute: str | None = None,
+    html: str,
+    selector: str,
+    index: int = 0,
+    attribute: str | None = None,
 ) -> dict[str, Any]:
     """Test a custom locator with the same parser/extraction as runtime polling."""
     soup = BeautifulSoup(html, "html.parser")
@@ -267,6 +327,106 @@ def extract_html_value(
     return extract_html_value_from_soup(soup, selector, index, attribute)
 
 
+def _reduce(items: list[Any], entity: WebDataEntityConfig) -> Any:
+    """Apply the same list operations to JSON arrays or matching HTML elements."""
+    if entity.filter_path is not None:
+        filtered = []
+        for item in items:
+            try:
+                field = resolve_json_pointer(item, entity.filter_path)
+            except KeyError:
+                continue
+            if isinstance(field, (dict, list)):
+                continue
+            actual = json.dumps(field) if field is None or isinstance(field, bool) else str(field)
+            if actual == entity.filter_value:
+                filtered.append(item)
+        items = filtered
+    op = entity.operation
+    if op == "count":
+        return len(items)
+    if not items:
+        raise ValueError("No matching list items were found.")
+    if op == "unique" and len(items) != 1:
+        raise ValueError("More than one item matched. Refine the filter.")
+    path = entity.item_path or ""
+    if op in ("first", "last", "unique"):
+        return resolve_json_pointer(items[-1 if op == "last" else 0], path)
+    numbers = [
+        parse_number(resolve_json_pointer(item, path), entity.unit, entity.number_format)
+        for item in items
+    ]
+    if op == "min":
+        return min(numbers)
+    if op == "max":
+        return max(numbers)
+    if op == "sum":
+        return fsum(numbers)
+    if op == "average":
+        return fsum(numbers) / len(numbers)
+    raise ValueError("Unknown list operation.")
+
+
+def _json_value(data: Any, entity: WebDataEntityConfig, path: str) -> Any:
+    value = resolve_json_pointer(data, path)
+    if entity.operation:
+        if not isinstance(value, list):
+            raise ValueError("The selected JSON value must be an array.")
+        value = _reduce(value, entity)
+    return convert_value(value, entity)
+
+
+def extract_json_entities(data: Any, entities: list[WebDataEntityConfig]) -> ExtractionResult:
+    """Isolate required state failures and omit absent optional attributes."""
+    result = ExtractionResult()
+    for entity in entities:
+        try:
+            if entity.path is None and not entity.attributes:
+                raise ValueError("No JSON state path or attributes are configured")
+            value = "Loaded" if entity.path is None else _json_value(data, entity, entity.path)
+            attributes = {}
+            names = attribute_names(entity)
+            for name, path in entity.attributes.items():
+                try:
+                    attributes[names[name]] = resolve_json_pointer(data, path)
+                except KeyError:
+                    if name not in entity.optional_attributes:
+                        raise
+            if attributes:
+                result.attributes[entity.key] = attributes
+            result.values[entity.key] = value
+        except (KeyError, TypeError, ValueError, OverflowError, RecursionError) as err:
+            result.extraction_errors[entity.key] = (
+                str(err.args[0]) if isinstance(err, KeyError) else str(err)
+            )
+    return result
+
+
+def _page_value(soup: BeautifulSoup, entity: WebDataEntityConfig) -> Any:
+    if entity.selector is None:
+        raise ValueError("No HTML selector is configured")
+    if entity.operation and entity.embedded_path is None:
+        validate_html_selector(entity.selector)
+        matches = soup.select(entity.selector)
+        if entity.operation == "count":
+            return len(matches)
+        if entity.operation in ("first", "last") and matches:
+            matches = [matches[-1 if entity.operation == "last" else 0]]
+        values = [_html_tag_value(tag, entity.attribute) for tag in matches]
+        return convert_value(_reduce(values, entity), entity)
+
+    selected, _ = _selected_html_tag(
+        soup, entity.selector, entity.index, entity.expected_match_count
+    )
+    if entity.embedded_path is not None:
+        try:
+            data = load_json(str(selected.string or ""))
+        except (ValueError, RecursionError) as err:
+            raise ValueError("This element does not contain valid JSON.") from err
+        return _json_value(data, entity, entity.embedded_path)
+    return convert_value(_html_tag_value(selected, entity.attribute), entity)
+
+
 def extract_html_entities(
     html: str,
     entities: list[WebDataEntityConfig],
@@ -276,15 +436,66 @@ def extract_html_entities(
     result = ExtractionResult()
     for entity in entities:
         try:
-            if entity.selector is None:
-                raise ValueError("No HTML selector is configured")
-            result.values[entity.key] = extract_html_value_from_soup(
-                soup,
-                entity.selector,
-                entity.index,
-                entity.attribute,
-                entity.expected_match_count,
+            result.values[entity.key] = _page_value(soup, entity)
+        except (KeyError, TypeError, ValueError, OverflowError, RecursionError) as err:
+            result.extraction_errors[entity.key] = (
+                str(err.args[0]) if isinstance(err, KeyError) else str(err)
             )
-        except (KeyError, TypeError, ValueError) as err:
-            result.extraction_errors[entity.key] = str(err)
     return result
+
+
+def discover_page_data(html: str) -> list[dict[str, Any]]:
+    """Offer static data without executing page scripts or returning markup."""
+    soup = BeautifulSoup(html, "html.parser")
+    options = []
+    for selector, attr in (
+        ('script[type="application/ld+json"]', None),
+        ('script[type="application/json"]', None),
+        ("meta[content]", "content"),
+        ('input[value]:not([type="password"]):not([type="hidden"])', "value"),
+        ("a[href]", "href"),
+        ("img[src]", "src"),
+        ("time[datetime]", "datetime"),
+    ):
+        nodes = soup.select(selector)
+        for index, tag in enumerate(nodes[:50]):
+            source = {
+                "selector": selector,
+                "index": index,
+                "match_count": len(nodes),
+                "tag": tag.name,
+            }
+            if attr:
+                label = (
+                    tag.get("property")
+                    or tag.get("name")
+                    or tag.get("alt")
+                    or _context_for_tag(tag)
+                )
+                options.append(
+                    {
+                        **source,
+                        "attribute": attr,
+                        "text": _preview(_html_tag_value(tag, attr)),
+                        "context": _preview(f"{tag.name} · {attr} · {label}"),
+                    }
+                )
+            else:
+                try:
+                    document = load_json(str(tag.string or ""))
+                    candidates, _ = discover_json_candidates(document)
+                except (ValueError, RecursionError):
+                    continue
+                for candidate in candidates[:100]:
+                    options.append(
+                        {
+                            **source,
+                            "embedded_path": candidate.path,
+                            "text": candidate.preview,
+                            "context": f"{tag.get('type')} · {candidate.display_path}",
+                            "value_type": type(candidate.value).__name__,
+                        }
+                    )
+                if len(options) >= 300:
+                    break
+    return options

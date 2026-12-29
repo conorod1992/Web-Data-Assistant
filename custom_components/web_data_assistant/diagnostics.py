@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from typing import Any
-from urllib.parse import urlsplit, urlunsplit
 
 from homeassistant.core import HomeAssistant
 
@@ -20,17 +19,7 @@ from .const import (
     CONF_URL,
     CONF_VERIFY_SSL,
 )
-
-
-def _safe_url(value: str | None) -> str | None:
-    """Return a URL without credentials, query parameters, or fragments."""
-    if not value:
-        return None
-    parts = urlsplit(value)
-    host = parts.hostname or ""
-    if parts.port:
-        host = f"{host}:{parts.port}"
-    return urlunsplit((parts.scheme, host, parts.path, "", ""))
+from .urls import display_origin
 
 
 async def async_get_config_entry_diagnostics(
@@ -43,7 +32,7 @@ async def async_get_config_entry_diagnostics(
         "entry": {
             "title": entry.title,
             "source_type": entry.data.get(CONF_SOURCE_TYPE),
-            "url": _safe_url(entry.data.get(CONF_URL)),
+            "url": display_origin(entry.data.get(CONF_URL, "")),
             "method": entry.data.get(CONF_METHOD),
             "verify_ssl": entry.data.get(CONF_VERIFY_SSL),
             "has_headers": bool(entry.data.get(CONF_HEADERS)),
@@ -51,13 +40,17 @@ async def async_get_config_entry_diagnostics(
             "scan_interval": entry.options.get(
                 CONF_SCAN_INTERVAL, entry.data.get(CONF_SCAN_INTERVAL)
             ),
-            "failure_mode": entry.options.get(
-                CONF_FAILURE_MODE, entry.data.get(CONF_FAILURE_MODE)
-            ),
+            "failure_mode": entry.options.get(CONF_FAILURE_MODE, entry.data.get(CONF_FAILURE_MODE)),
             "max_stale_minutes": entry.options.get(
                 CONF_MAX_STALE_MINUTES, entry.data.get(CONF_MAX_STALE_MINUTES)
             ),
-            "entities": entry.data.get(CONF_ENTITIES, []),
+            "entities": [
+                {
+                    "value_type": entity.get("value_type"),
+                    "attribute_count": len(entity.get("attributes", {})),
+                }
+                for entity in entry.data.get(CONF_ENTITIES, [])
+            ],
         },
         "runtime": {
             "last_update_success": coordinator.last_update_success,
@@ -68,9 +61,7 @@ async def async_get_config_entry_diagnostics(
             ),
             "has_source_error": coordinator.last_source_error is not None,
             "extraction_error_keys": (
-                sorted(coordinator.data.extraction_errors)
-                if coordinator.data is not None
-                else []
+                sorted(coordinator.data.extraction_errors) if coordinator.data is not None else []
             ),
         },
     }

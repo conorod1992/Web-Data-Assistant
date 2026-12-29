@@ -5,9 +5,11 @@ from __future__ import annotations
 from collections import Counter
 from dataclasses import dataclass
 from typing import Any
-from urllib.parse import urljoin, urlsplit, urlunsplit
+from urllib.parse import urljoin, urlsplit
 
 from bs4 import BeautifulSoup, Tag
+
+from .urls import display_origin
 
 _PREVIEW_ID = "data-wda-preview-id"
 _BLOCKED_TAGS = {"script", "iframe", "object", "embed", "form", "base"}
@@ -60,11 +62,7 @@ def _safe_identifier(value: Any) -> str | None:
 def _safe_classes(tag: Tag) -> list[str]:
     """Return class names safe to use in generated preview selectors."""
     classes = tag.get("class", [])
-    return [
-        safe
-        for value in classes
-        if (safe := _safe_identifier(value)) is not None
-    ]
+    return [safe for value in classes if (safe := _safe_identifier(value)) is not None]
 
 
 def _is_preview_candidate(tag: Tag) -> bool:
@@ -72,22 +70,14 @@ def _is_preview_candidate(tag: Tag) -> bool:
     if tag.name in _BLOCKED_TAGS or tag.name in {"html", "head", "body", "style"}:
         return False
     return not any(
-        isinstance(parent, Tag)
-        and (parent.name in _BLOCKED_TAGS or parent.name == "head")
+        isinstance(parent, Tag) and (parent.name in _BLOCKED_TAGS or parent.name == "head")
         for parent in tag.parents
     )
 
 
 def _safe_base_url(source_url: str) -> str:
-    """Return a resource-resolution base without credentials, query, or fragment."""
-    parts = urlsplit(source_url)
-    hostname = parts.hostname or ""
-    if ":" in hostname and not hostname.startswith("["):
-        hostname = f"[{hostname}]"
-    netloc = hostname
-    if parts.port is not None:
-        netloc = f"{netloc}:{parts.port}"
-    return urlunsplit((parts.scheme, netloc, parts.path or "/", "", ""))
+    """Never include the private request path when resolving preview resources."""
+    return display_origin(source_url) + "/"
 
 
 def _safe_resource_url(base_url: str, value: str) -> str | None:

@@ -5,15 +5,10 @@ const PANEL_SCRIPT = path.resolve(
   __dirname,
   "../custom_components/web_data_assistant/frontend/web-data-assistant-panel.js"
 );
-const SETUP_UX_SCRIPT = path.resolve(
-  __dirname,
-  "../custom_components/web_data_assistant/frontend/source-setup-ux.js"
-);
 
 async function mountPanel(page) {
   await page.setContent("<web-data-assistant-panel></web-data-assistant-panel>");
   await page.addScriptTag({ path: PANEL_SCRIPT });
-  await page.addScriptTag({ path: SETUP_UX_SCRIPT });
   await page.evaluate(() => {
     window.__webDataMessages = [];
     const panel = document.querySelector("web-data-assistant-panel");
@@ -33,9 +28,10 @@ async function mountPanel(page) {
 test("friendly header rows can be added and removed without collapsing advanced settings", async ({ page }) => {
   await mountPanel(page);
   const shadow = page.locator("web-data-assistant-panel").locator(":scope");
+  await shadow.getByRole("button", { name: "Add source" }).click();
 
   await shadow.getByLabel("Source name").fill("Headers");
-  await shadow.getByLabel("URL").fill("https://example.test/data");
+  await shadow.getByLabel("URL", { exact: true }).fill("https://example.test/data");
   await shadow.getByText("Advanced request settings", { exact: true }).click();
 
   const advanced = shadow.locator("details").filter({ hasText: "Advanced request settings" }).first();
@@ -67,9 +63,10 @@ test("friendly header rows can be added and removed without collapsing advanced 
 test("duplicate header names are rejected case-insensitively before a request", async ({ page }) => {
   await mountPanel(page);
   const shadow = page.locator("web-data-assistant-panel").locator(":scope");
+  await shadow.getByRole("button", { name: "Add source" }).click();
 
   await shadow.getByLabel("Source name").fill("Headers");
-  await shadow.getByLabel("URL").fill("https://example.test/data");
+  await shadow.getByLabel("URL", { exact: true }).fill("https://example.test/data");
   await shadow.getByText("Advanced request settings", { exact: true }).click();
 
   await shadow.getByRole("button", { name: "Add header" }).click();

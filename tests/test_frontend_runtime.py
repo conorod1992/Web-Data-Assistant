@@ -96,7 +96,7 @@ async def test_panel_and_management_websocket_are_registered(
     assert source["entry_id"] == entry.entry_id
     assert source["title"] == "Weather API"
     assert source["source_type"] == SOURCE_JSON
-    assert source["url"] == "https://example.test/weather.json"
+    assert source["url"] == "https://example.test"
     assert source["entity_count"] == 1
     assert source["source_available"] is True
     assert source["extraction_error_count"] == 0
@@ -201,7 +201,7 @@ async def test_management_refresh_updates_sensor_and_hides_url_secrets(
         list_message = await client.receive_json()
         assert list_message["success"] is True
         assert list_message["result"]["sources"][0]["url"] == (
-            "https://example.test/weather.json"
+            "https://example.test"
         )
 
         fetch.return_value = _response(15.2)

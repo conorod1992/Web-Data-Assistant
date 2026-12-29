@@ -23,8 +23,9 @@ test("source load failure is shown without losing entered configuration", async 
   });
 
   const shadow = page.locator("web-data-assistant-panel").locator(":scope");
+  await shadow.getByRole("button", { name: "Add source" }).click();
   const name = shadow.getByLabel("Source name");
-  const url = shadow.getByLabel("URL");
+  const url = shadow.getByLabel("URL", { exact: true });
   await name.fill("Temporary outage");
   await url.fill("https://example.test/unavailable");
   await shadow.getByRole("button", { name: "Load JSON" }).click();

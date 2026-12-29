@@ -21,13 +21,14 @@ test("panel remains usable without horizontal overflow on a narrow viewport", as
   });
 
   const shadow = page.locator("web-data-assistant-panel").locator(":scope");
-  await expect(shadow.getByRole("heading", { name: "Web Data Assistant" })).toBeVisible();
+  await expect(shadow.getByRole("heading", { name: "Web Data Assistant", exact: true })).toBeVisible();
+  await shadow.getByRole("button", { name: "Add source" }).click();
   await expect(shadow.getByLabel("Source name")).toBeVisible();
-  await expect(shadow.getByLabel("URL")).toBeVisible();
+  await expect(shadow.getByLabel("URL", { exact: true })).toBeVisible();
   await expect(shadow.getByRole("button", { name: "Load JSON" })).toBeVisible();
 
   const metrics = await page.locator("web-data-assistant-panel").evaluate((panel) => {
-    const pageNode = panel.shadowRoot.querySelector(".page");
+    const pageNode = panel.shadowRoot.querySelector("main");
     const grid = panel.shadowRoot.querySelector(".grid");
     return {
       documentScrollWidth: document.documentElement.scrollWidth,

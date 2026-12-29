@@ -40,8 +40,9 @@ test("failed source creation preserves the user's configured JSON selection", as
   });
 
   const shadow = page.locator("web-data-assistant-panel").locator(":scope");
+  await shadow.getByRole("button", { name: "Add source" }).click();
   await shadow.getByLabel("Source name").fill("Carlow Weather");
-  await shadow.getByLabel("URL").fill("https://example.test/weather.json");
+  await shadow.getByLabel("URL", { exact: true }).fill("https://example.test/weather.json");
   await shadow.getByRole("button", { name: "Load JSON" }).click();
   await shadow.locator(".json-row").filter({ hasText: "temperature" }).locator("input[type=checkbox]").check();
 
@@ -53,7 +54,7 @@ test("failed source creation preserves the user's configured JSON selection", as
 
   await expect(shadow.locator(".error")).toContainText("Home Assistant rejected the source");
   await expect(shadow.getByLabel("Source name")).toHaveValue("Carlow Weather");
-  await expect(shadow.getByLabel("URL")).toHaveValue("https://example.test/weather.json");
+  await expect(shadow.getByLabel("URL", { exact: true })).toHaveValue("https://example.test/weather.json");
   await expect(shadow.locator(".json-row").filter({ hasText: "temperature" }).locator("input[type=checkbox]")).toBeChecked();
   await expect(shadow.locator(".sensor-review-row").filter({ hasText: "temperature" }).getByLabel("Sensor name")).toHaveValue("Outdoor Temperature");
   await expect(shadow.locator(".sensor-review-row").filter({ hasText: "temperature" }).getByLabel("Unit (optional)")).toHaveValue("°C");

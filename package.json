@@ -2,9 +2,14 @@
   "name": "web-data-assistant-browser-tests",
   "private": true,
   "scripts": {
-    "test:browser": "playwright test"
+    "test:browser": "playwright test",
+    "build": "esbuild frontend/panel.js --bundle --target=es2022 --supported:template-literal=false --minify --legal-comments=inline --outfile=custom_components/web_data_assistant/frontend/web-data-assistant-panel.js",
+    "check:build": "npm run build && git diff --exit-code -- custom_components/web_data_assistant/frontend/web-data-assistant-panel.js"
   },
   "devDependencies": {
-    "@playwright/test": "1.63.0"
+    "@playwright/test": "1.63.0",
+    "esbuild": "0.28.2",
+    "lit": "3.3.3",
+    "prettier": "3.10.3"
   }
 }

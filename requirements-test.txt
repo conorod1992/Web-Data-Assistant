@@ -1,3 +1,5 @@
 pytest-homeassistant-custom-component==0.13.365
 beautifulsoup4==4.13.3
 home-assistant-frontend==20260826.7
+# 0.13.365 patches habluetooth.util.recover_adapter at test startup.
+habluetooth==7.1.2

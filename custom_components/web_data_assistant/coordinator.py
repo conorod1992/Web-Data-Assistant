@@ -2,16 +2,17 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
 import logging
+from datetime import datetime, timedelta
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
-from .client import WebDataClient, WebDataError
+from .client import WebDataClient, WebDataError, dated_url
 from .const import (
     CONF_ENTITIES,
     CONF_HEADERS,
@@ -22,10 +23,11 @@ from .const import (
     CONF_URL,
     CONF_VERIFY_SSL,
     DEFAULT_SCAN_INTERVAL_MINUTES,
+    DOMAIN,
     METHOD_GET,
     SOURCE_JSON,
 )
-from .extraction import extract_html_entities, resolve_json_pointer
+from .extraction import extract_html_entities, extract_json_entities
 from .models import ExtractionResult, WebDataEntityConfig
 
 _LOGGER = logging.getLogger(__name__)
@@ -40,6 +42,10 @@ class WebDataCoordinator(DataUpdateCoordinator[ExtractionResult]):
         self.client = WebDataClient(hass)
         self.last_successful_update: datetime | None = None
         self.last_source_error: str | None = None
+        self._failures = 0
+        self._issues: set[str] = set()
+        self._last_url: str | None = None
+        entry.async_on_unload(self._clear_issues)
         self._etag: str | None = None
         self._last_modified: str | None = None
 
@@ -54,6 +60,7 @@ class WebDataCoordinator(DataUpdateCoordinator[ExtractionResult]):
             _LOGGER,
             config_entry=entry,
             name=f"{entry.title} source",
+            always_update=False,
             update_interval=timedelta(minutes=max(1, interval_minutes)),
         )
 
@@ -63,14 +70,44 @@ class WebDataCoordinator(DataUpdateCoordinator[ExtractionResult]):
         raw_entities = self.entry.data.get(CONF_ENTITIES, [])
         return [WebDataEntityConfig.from_dict(item) for item in raw_entities]
 
+    @callback
+    def _clear_issues(self) -> None:
+        for key in tuple(self._issues):
+            self._set_issue(key, False)
+
+    @callback
+    def _set_issue(self, key: str, active: bool) -> None:
+        """One repair warning per category, with no request or response content."""
+        if active == (key in self._issues):
+            return
+        issue_id = f"{self.entry.entry_id}_{key}"
+        if active:
+            ir.async_create_issue(
+                self.hass,
+                DOMAIN,
+                issue_id,
+                is_fixable=False,
+                severity=ir.IssueSeverity.WARNING,
+                translation_key=key,
+                translation_placeholders={"source": self.entry.title},
+            )
+            self._issues.add(key)
+        else:
+            ir.async_delete_issue(self.hass, DOMAIN, issue_id)
+            self._issues.discard(key)
+
     async def _async_update_data(self) -> ExtractionResult:
         """Fetch and extract all configured values."""
         source_type = self.entry.data[CONF_SOURCE_TYPE]
         method = self.entry.data.get(CONF_METHOD, METHOD_GET)
+        url = dated_url(self.entry.data[CONF_URL])
         conditional_get = str(method).upper() == METHOD_GET
+        if url != self._last_url:
+            self._etag = self._last_modified = None
         try:
             response = await self.client.async_fetch(
-                self.entry.data[CONF_URL],
+                url,
+                body_format=self.entry.data.get("body_format", "auto"),
                 method=method,
                 headers=self.entry.data.get(CONF_HEADERS),
                 payload=self.entry.data.get(CONF_PAYLOAD),
@@ -80,9 +117,19 @@ class WebDataCoordinator(DataUpdateCoordinator[ExtractionResult]):
                 last_modified=self._last_modified if conditional_get else None,
             )
         except WebDataError as err:
+            self._failures += 1
+            self._set_issue("source_down", self._failures >= 3)
+            # HA suppresses listener updates on consecutive failures. Publish
+            # a changed reason while keeping identical failures quiet.
+            changed = not self.last_update_success and self.last_source_error != str(err)
             self.last_source_error = str(err)
+            if changed:
+                self.async_update_listeners()
             raise UpdateFailed(str(err)) from err
 
+        self._last_url = url
+        self._failures = 0
+        self._set_issue("source_down", False)
         if response.not_modified:
             if self.data is None:
                 self.last_source_error = "Source returned HTTP 304 before any data was loaded"
@@ -102,36 +149,15 @@ class WebDataCoordinator(DataUpdateCoordinator[ExtractionResult]):
 
         entity_configs = self.entity_configs
         if source_type == SOURCE_JSON:
-            result = ExtractionResult()
-            for entity in entity_configs:
-                try:
-                    if entity.path is None:
-                        if not entity.attributes:
-                            raise ValueError("No JSON state path or attributes are configured")
-                        result.values[entity.key] = "Loaded"
-                    else:
-                        result.values[entity.key] = resolve_json_pointer(
-                            response.json_data,
-                            entity.path,
-                        )
-
-                    if entity.attributes:
-                        result.attributes[entity.key] = {
-                            name: resolve_json_pointer(response.json_data, path)
-                            for name, path in entity.attributes.items()
-                        }
-                except (KeyError, TypeError, ValueError) as err:
-                    result.extraction_errors[entity.key] = str(err)
-        else:
-            # BeautifulSoup and soupsieve can do meaningful CPU work on a large
-            # document. Parse once and extract every configured value off the HA
-            # event loop, mirroring Home Assistant's own scrape integration pattern.
             result = await self.hass.async_add_executor_job(
-                extract_html_entities,
-                response.text,
-                entity_configs,
+                extract_json_entities, response.json_data, entity_configs
+            )
+        else:
+            result = await self.hass.async_add_executor_job(
+                extract_html_entities, response.text, entity_configs
             )
 
+        self._set_issue("extraction_failed", bool(result.extraction_errors))
         self.last_successful_update = dt_util.utcnow()
         self.last_source_error = None
         return result

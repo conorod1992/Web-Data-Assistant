@@ -3,13 +3,12 @@
 from __future__ import annotations
 
 import importlib
-from pathlib import Path
 import sys
-from types import ModuleType
 import unittest
+from pathlib import Path
+from types import ModuleType
 
 from bs4 import BeautifulSoup
-
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 COMPONENT_ROOT = REPO_ROOT / "custom_components" / "web_data_assistant"
@@ -17,21 +16,18 @@ COMPONENT_ROOT = REPO_ROOT / "custom_components" / "web_data_assistant"
 
 def _install_package_stub() -> None:
     """Load helper modules without importing the Home Assistant integration package."""
-    custom_components = sys.modules.setdefault(
-        "custom_components", ModuleType("custom_components")
-    )
-    custom_components.__path__ = [str(REPO_ROOT / "custom_components")]
-
-    package = ModuleType("custom_components.web_data_assistant")
+    # Use a private namespace so collecting these pure helpers cannot replace
+    # the integration that HA imports later in the same pytest process.
+    package = ModuleType("wda_pure_helpers")
     package.__path__ = [str(COMPONENT_ROOT)]
-    sys.modules["custom_components.web_data_assistant"] = package
+    sys.modules["wda_pure_helpers"] = package
 
 
 _install_package_stub()
-const = importlib.import_module("custom_components.web_data_assistant.const")
-models = importlib.import_module("custom_components.web_data_assistant.models")
-extraction = importlib.import_module("custom_components.web_data_assistant.extraction")
-preview = importlib.import_module("custom_components.web_data_assistant.preview")
+const = importlib.import_module("wda_pure_helpers.const")
+models = importlib.import_module("wda_pure_helpers.models")
+extraction = importlib.import_module("wda_pure_helpers.extraction")
+preview = importlib.import_module("wda_pure_helpers.preview")
 
 
 class JsonExtractionTests(unittest.TestCase):
@@ -47,12 +43,8 @@ class JsonExtractionTests(unittest.TestCase):
             [candidate.path for candidate in candidates],
             ["/a~1b/x~0y/0", "/a~1b/x~0y/1"],
         )
-        self.assertEqual(
-            extraction.resolve_json_pointer(data, "/a~1b/x~0y/0"), 1
-        )
-        self.assertIs(
-            extraction.resolve_json_pointer(data, "/a~1b/x~0y/1"), True
-        )
+        self.assertEqual(extraction.resolve_json_pointer(data, "/a~1b/x~0y/0"), 1)
+        self.assertIs(extraction.resolve_json_pointer(data, "/a~1b/x~0y/1"), True)
 
     def test_discovery_reports_truncation(self) -> None:
         data = list(range(const.MAX_JSON_DISCOVERY_VALUES + 1))
@@ -89,15 +81,11 @@ class HtmlExtractionTests(unittest.TestCase):
     def test_extract_html_entities_keeps_valid_siblings(self) -> None:
         html = '<div class="reading">12</div><div class="reading">34</div>'
         entities = [
-            models.WebDataEntityConfig(
-                key="first", name="First", selector="div.reading", index=0
-            ),
+            models.WebDataEntityConfig(key="first", name="First", selector="div.reading", index=0),
             models.WebDataEntityConfig(
                 key="second", name="Second", selector="div.reading", index=1
             ),
-            models.WebDataEntityConfig(
-                key="missing", name="Missing", selector=".does-not-exist"
-            ),
+            models.WebDataEntityConfig(key="missing", name="Missing", selector=".does-not-exist"),
         ]
 
         result = extraction.extract_html_entities(html, entities)
@@ -153,22 +141,19 @@ class PreviewTests(unittest.TestCase):
 
         stylesheet = soup.find("link", rel=lambda value: value and "stylesheet" in value)
         self.assertIsNotNone(stylesheet)
-        self.assertEqual(
-            stylesheet["href"], "https://example.com/site.css"
-        )
+        self.assertEqual(stylesheet["href"], "https://example.com/site.css")
         self.assertEqual(stylesheet["referrerpolicy"], "no-referrer")
 
         base = soup.find("base")
         self.assertIsNotNone(base)
-        self.assertEqual(base["href"], "https://example.com/path/page")
+        self.assertEqual(base["href"], "https://example.com/")
+        self.assertNotIn("/path/page", str(soup))
 
         self.assertTrue(elements)
         for preview_id, metadata in elements.items():
             selected = soup.select(metadata.selector)
             self.assertLess(metadata.index, len(selected))
-            self.assertEqual(
-                selected[metadata.index].get("data-wda-preview-id"), preview_id
-            )
+            self.assertEqual(selected[metadata.index].get("data-wda-preview-id"), preview_id)
 
 
 if __name__ == "__main__":

@@ -22,6 +22,7 @@ test("loading JSON requires both source name and URL before any request", async 
   });
 
   const shadow = page.locator("web-data-assistant-panel").locator(":scope");
+  await shadow.getByRole("button", { name: "Add source" }).click();
   await shadow.getByRole("button", { name: "Load JSON" }).click();
   await expect(shadow.locator(".error")).toContainText("Enter a source name and URL first.");
 

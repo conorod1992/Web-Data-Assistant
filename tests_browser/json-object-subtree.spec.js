@@ -2,9 +2,6 @@ const path = require("node:path");
 const { test, expect } = require("@playwright/test");
 
 const PANEL_SCRIPT = path.resolve(__dirname, "../custom_components/web_data_assistant/frontend/web-data-assistant-panel.js");
-const LIFECYCLE_SCRIPT = path.resolve(__dirname, "../custom_components/web_data_assistant/frontend/source-lifecycle.js");
-const SETUP_UX_SCRIPT = path.resolve(__dirname, "../custom_components/web_data_assistant/frontend/source-setup-ux.js");
-const JSON_UX_SCRIPT = path.resolve(__dirname, "../custom_components/web_data_assistant/frontend/source-json-ux.js");
 
 const preview = {
   status: 200,
@@ -57,9 +54,6 @@ const preview = {
 async function mountPanel(page, { lifecycle = false, previewData = preview } = {}) {
   await page.setContent("<web-data-assistant-panel></web-data-assistant-panel>");
   await page.addScriptTag({ path: PANEL_SCRIPT });
-  if (lifecycle) await page.addScriptTag({ path: LIFECYCLE_SCRIPT });
-  await page.addScriptTag({ path: SETUP_UX_SCRIPT });
-  await page.addScriptTag({ path: JSON_UX_SCRIPT });
 
   await page.evaluate(({ previewData, lifecycleMode }) => {
     window.__messages = [];
@@ -133,9 +127,10 @@ async function mountPanel(page, { lifecycle = false, previewData = preview } = {
 test("a nested object can become attributes with one direct scalar as state", async ({ page }) => {
   await mountPanel(page);
   const shadow = page.locator("web-data-assistant-panel").locator(":scope");
+  await shadow.getByRole("button", { name: "Add source" }).click();
 
   await shadow.getByLabel("Source name").fill("Weather");
-  await shadow.getByLabel("URL").fill("https://example.test/weather.json");
+  await shadow.getByLabel("URL", { exact: true }).fill("https://example.test/weather.json");
   await shadow.getByRole("button", { name: "Load JSON" }).click();
 
   await shadow.locator('.json-use-object[data-object-path="/current"]').click();
@@ -162,6 +157,7 @@ test("a nested object can become attributes with one direct scalar as state", as
     key: "weather",
     name: "Weather",
     value_type: "number",
+    optional_attributes: ["humidity", "weather"],
     attributes: {
       humidity: "/current/humidity",
       weather: "/current/weather",
@@ -224,9 +220,10 @@ test("root array structured import remains whole-response unless a nested object
   };
   await mountPanel(page, { previewData: arrayPreview });
   const shadow = page.locator("web-data-assistant-panel").locator(":scope");
+  await shadow.getByRole("button", { name: "Add source" }).click();
 
   await shadow.getByLabel("Source name").fill("Forecast");
-  await shadow.getByLabel("URL").fill("https://example.test/forecast.json");
+  await shadow.getByLabel("URL", { exact: true }).fill("https://example.test/forecast.json");
   await shadow.getByRole("button", { name: "Load JSON" }).click();
   await shadow.getByRole("button", { name: /Import object as attributes/ }).click();
 
@@ -241,6 +238,7 @@ test("root array structured import remains whole-response unless a nested object
     key: "forecast",
     name: "Forecast",
     value_type: "text",
+    optional_attributes: ["items"],
     attributes: { items: "" },
   }]);
 });

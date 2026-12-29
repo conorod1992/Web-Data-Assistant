@@ -1,57 +1,50 @@
-# Choosing a scrape selector
+# Choosing a web page selector
 
-Web Data Assistant keeps the text-first setup flow: open the real website separately, enter the value currently visible there, and choose the correct contextual match. It does not embed or execute the website.
+Use **Open page** to inspect the site in another tab. Enter the current reading in **Current text or value**, then choose **Find matches**. Select the match whose context identifies the right reading. The stored selector continues to work when the text changes.
 
-## Default and advanced choices
+## Which elements does HA read?
 
-The recommended selector is selected automatically. You do not need to open Advanced to create a sensor.
+HA parses the original HTTP response. Text search ignores scripts, styles, templates and other hidden document sections. It normalises whitespace and looks for the smallest matching element, including text split across tags. It stops after 50 results.
 
-**Advanced selector options** shows up to five alternatives verified against the exact same HTML element in the searched response. Each option includes its selector, number of matches, any required zero-based index, and an explanation. Choosing an alternative does not discard the sensor name, unit, or long-text setting.
+If a browser displays text that is absent from the returned HTML, try **Find embedded data**. This can extract `application/json` or `application/ld+json` scripts and selected attributes such as `href`, `src`, `content`, `datetime` or `value`. Password and hidden inputs are omitted from automatic input discovery. Check the actual selected value before saving it. A link can contain private information.
 
-The shortlist is intentionally not an exhaustive dump. It favours a small mix of useful approaches over many nearly identical CSS expressions.
+For JSON arrays in script blocks, **Use an embedded list** lets you select items by content. For example, when a result has the path `/offers/0/price`, choose `/offers` for the array and `/price` for the return field. Use **Exactly one** with a filter on `/name` to follow the same offer across reordering. The script’s own selector and index still identify the block.
 
-### How recommendations are ranked
+## Choosing a locator
 
-The generator considers escaped IDs, a small allowlist of identifying attributes, descriptive class combinations, and selectors scoped to identified ancestors. It tries descendant selectors before relying on relative child positions. A short `nth-of-type` path inside an identified section is preferable to an index among every link on the page, but still depends on layout. Bare tag plus document-order index is a last resort.
+The recommendation is selected automatically. Open **Advanced selector options** for up to five verified alternatives. Each targets the same element in the sample. Changing the recommendation keeps the reading name, unit and type.
 
-Generated selectors do not search for the current measured text. They also do not capture `href`, `src`, arbitrary `data-*` attributes, or obviously generated IDs/state classes. This avoids pinning a changing value or article URL into the extraction and reduces accidental inclusion of URL secrets. Advanced users can still deliberately write their own selectors.
+| Rating | Meaning |
+| --- | --- |
+| Strong | A unique identifier, identifying attribute or selector inside a well-identified section. |
+| Moderate | A unique class combination or a position within an identified section. Its meaning can depend on styling or layout. |
+| Fragile | A broad selector or an index among several matches. Adding or reordering elements can change its meaning. |
 
-Candidate verification compares actual node identity, not BeautifulSoup's markup equality. Two identical sibling links must remain distinguishable.
+These ratings describe one response. Even an ID can change. Selectors favour escaped IDs, identifying attributes, descriptive classes and identified ancestors. Short positional paths and bare tags provide fallbacks. Generated selectors avoid measured text, link destinations, image URLs and arbitrary data attributes. Verification uses node identity so identical sibling elements remain distinguishable. Large documents share a limited number of full-page selector searches across the results.
 
-### What the ratings mean
+### When the list changes
 
-- **Strong:** a unique ID/identifying attribute or a unique selection within a well-identified section.
-- **Moderate:** a unique class-based or relative structural locator that can depend on styling or layout.
-- **Fragile:** a broad or multi-match locator whose meaning depends on page order, including a bare tag that happens to be unique today.
+For a page containing `<ul id="news">` with links in each list item, test `#news li a`. The match index starts at zero.
 
-These are structural heuristics from one response, not confidence percentages or promises of future stability. A website can change even a descriptive ID. A selector is not considered strong just because a long positional path returns one match.
+| Setting | If a page grows from 10 links to 11 |
+| --- | --- |
+| Strict | The reading becomes unavailable because the expected count changed. Use this when a change in layout needs review. |
+| Flexible | HA reads the same zero-based index as long as that index exists. |
+| First / Last | HA reads the first or last matching link. Use **First** for the latest headline if it appears at the top. |
+| Exactly one | HA requires a unique match. Refine the selector if it returns multiple elements. |
+| Count | HA returns 11, or zero when there are no links. |
+| Minimum / Maximum / Sum / Average | HA parses the matched values as numbers and calculates the result. Select a numeric field or attribute. |
 
-Generation is bounded: no more than five recommendations, five ancestor levels, and a fixed candidate-evaluation budget per selected element. Search/selection work runs outside Home Assistant's event loop. The integration still uses the site's HTTP response rather than JavaScript-rendered browser content.
+Strict checks cannot detect a reorder that leaves the count unchanged. For a permanent station or product, prefer a stable identifier or a JSON content filter.
 
-## Testing a custom selector
+## Test a custom selector
 
-Enter **Custom CSS selector** and **Match index (starts at 0)**, then press **Test selector**. Home Assistant fetches a fresh response and uses the same parser and extraction functions as normal polling. The result shows the sample value, context, and match count.
+Enter **Custom CSS selector**, the match index and an optional HTML attribute. For example, `a.latest` with `href` returns the literal link target. An empty attribute reads the element’s text. Choose **Test selector** to fetch a sample and review its value, context and match count. Choose **Use tested selector** to apply it.
 
-Testing does not create or change an entity. Press **Use tested selector** to apply the result, then add the sensor or apply the repair. Check the sample: a syntactically valid selector can still point to the wrong element.
+Testing leaves the applied selection intact until you accept a result. Changing the selector, index, attribute or request requires a new test. A late response cannot replace a different selection or change another source. Testing a POST source sends the configured request again.
 
-Changing the selector, index, or request settings invalidates the tested result. Late responses from a cancelled picker or a different source are ignored. Invalid syntax, no matches, an out-of-range index, and connection failures leave the previous applied selection intact. A stored HTML attribute extraction is preserved during Repair.
+## Edit and Repair
 
-The custom test endpoint is admin-only. It uses the existing request validation, timeouts, response-size limit, and sanitized transport errors. It neither writes config entries nor executes remote scripts. Repeated tests of a configured POST source perform that configured POST request; they are not a browser-only preview.
+Existing selectors keep their saved behaviour. A legacy selector with no count check remains flexible. New panel selections with a known match count default to Strict. You can change the setting before adding a reading or while editing a saved one.
 
-## Detecting changed matches
-
-New panel selections made with a known match count store an `expected_match_count` alongside the selector/index. Saving validates that count against a fresh response. Polling reports an **extraction error** when the count changes instead of quietly reading a shifted index; other sensors on that source continue independently.
-
-This guard does not prove semantic identity. Reordering elements while keeping the same count can still fool a positional locator. Stronger anchors remain the main defence. Extraction failures use the integration's existing unavailable/Repair behaviour, not the source-outage keep-last policy.
-
-## Existing sensors and Repair
-
-There is no automatic selector migration or auto-healing. Existing configurations without a match-count guard retain their previous behaviour. Edit and Duplicate preserve existing guards and HTML attribute extraction. The standard Home Assistant config flow benefits from improved automatic recommendations; the shortlist and custom tester are panel features.
-
-Repair offers the same shortlist and custom tester. It updates the selected extraction while retaining the entity key and Home Assistant identity. Its match-count guard is validated for the new selector rather than inherited from the old one. Already-saved healthy selectors are not changed merely by installing the update.
-
-## Validation boundaries
-
-Pure helper regressions mutate pages by adding unrelated links/wrappers, changing readings and reordering identified cards; they also cover identical siblings, duplicate IDs, CSS escaping and deterministic bounded output. Real-HA tests cover the actual preview WebSocket, authorization, save validation, repair, count-change isolation/recovery and legacy compatibility.
-
-The new browser suite loads the actual production ES-module entrypoint with all feature modules, then tests recommended/alternative/custom selection, invalidation, Repair, Edit/Duplicate and narrow-screen behaviour. Its WebSocket transport is a fixture; this browser suite is not a claim that a full authenticated Home Assistant shell is launched.
+**Repair** replaces a single broken selector, preserves the entity key and any stored HTML attribute, and checks the replacement against a fresh response. Choose Flexible during Repair if the match count is expected to change. **Edit** also handles lists and embedded readings, lets you update the stored selector directly and can save a structurally valid change while the source is offline. See [source management](../README.md#managing-and-troubleshooting-sources).

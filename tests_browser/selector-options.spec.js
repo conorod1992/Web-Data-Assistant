@@ -68,6 +68,7 @@ async function mount(page, { existing = false } = {}) {
 }
 
 async function chooseReading(panel) {
+  await panel.getByRole("button", { name: "Add source" }).click();
   await panel.getByRole("button", { name: /Web page/ }).click();
   await panel.getByLabel("Source name", { exact: true }).fill("Weather");
   await panel.getByLabel("URL", { exact: true }).fill("https://example.test/weather");
@@ -114,7 +115,7 @@ test("advanced alternative preserves name and unit and sends exact locator and g
   await expect(picker).toContainText("Match 17 of 17 (index 16)");
   await panel.getByRole("button", { name: "Add sensor", exact: true }).click();
   await panel.getByRole("button", { name: "Create in Home Assistant", exact: true }).click();
-  expect((await lastMessage(page, "create_source")).entities[0]).toEqual({ key: "temperature", name: "Temperature", selector: "a", index: 16, value_type: "text", unit: "°C", expected_match_count: 17 });
+  expect((await lastMessage(page, "create_source")).entities[0]).toEqual({ key: "temperature", name: "Temperature", selector: "a", index: 16, value_type: "number", device_class: "temperature", state_class: "measurement", unit: "°C", expected_match_count: 17 });
   expect(errors).toEqual([]);
 });
 
@@ -128,11 +129,11 @@ test("custom edits need a successful test and explicit Use; failure does not rep
   await page.evaluate(() => { window.__testFailure = true; });
   await picker.getByRole("button", { name: "Test selector", exact: true }).click();
   await expect(picker.getByRole("alert")).toContainText("Invalid CSS selector");
-  expect(await page.evaluate(() => document.querySelector("web-data-assistant-panel")._selectedExtraction.selector)).toBe("#weather a");
+  expect(await page.evaluate(() => document.querySelector("web-data-assistant-panel").draft.selected.selector)).toBe("#weather a");
   await page.evaluate(() => { window.__testFailure = false; });
   await picker.getByRole("button", { name: "Test selector", exact: true }).click();
   await expect(picker.locator("#test-result")).toContainText("19°C");
-  expect(await page.evaluate(() => document.querySelector("web-data-assistant-panel")._selectedExtraction.selector)).toBe("#weather a");
+  expect(await page.evaluate(() => document.querySelector("web-data-assistant-panel").draft.selected.selector)).toBe("#weather a");
   await picker.getByRole("button", { name: "Use tested selector" }).click();
   await panel.getByLabel("New sensor name", { exact: true }).fill("Forecast temperature");
   await panel.getByRole("button", { name: "Add sensor", exact: true }).click();
@@ -152,10 +153,10 @@ test("editing a tested index invalidates the result and request changes require 
   await picker.getByRole("button", { name: "Test selector", exact: true }).click();
   await expect(picker.getByRole("button", { name: "Use tested selector" })).toBeEnabled();
   // Verify canonical request settings are checked even without a full rerender.
-  await page.evaluate(() => { document.querySelector("web-data-assistant-panel")._form.verifySsl = false; });
+  await page.evaluate(() => { document.querySelector("web-data-assistant-panel").draft.form.verify_ssl = false; });
   await picker.getByRole("button", { name: "Use tested selector" }).click();
   await expect(picker.getByRole("alert")).toContainText("settings changed");
-  expect(await page.evaluate(() => document.querySelector("web-data-assistant-panel")._selectedExtraction.index)).toBe(0);
+  expect(await page.evaluate(() => document.querySelector("web-data-assistant-panel").draft.selected.index)).toBe(0);
 });
 
 test("a late test cannot modify a different source after switching modes", async ({ page }) => {
@@ -168,7 +169,7 @@ test("a late test cannot modify a different source after switching modes", async
   await panel.locator('[data-source="json"]').click();
   await page.evaluate(() => { window.__finishTest(); });
   await expect(panel.locator("wda-selector-options")).toHaveCount(0);
-  expect(await page.evaluate(() => document.querySelector("web-data-assistant-panel")._selectedExtraction)).toBeNull();
+  expect(await page.evaluate(() => document.querySelector("web-data-assistant-panel").draft.selected)).toBeNull();
   expect(errors).toEqual([]);
 });
 

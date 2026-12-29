@@ -61,7 +61,7 @@ test("manual refresh updates the configured source card", async ({ page }) => {
   await expect(card.locator(".health")).toContainText("Source unavailable");
   await expect(card).toContainText("Last success: Never");
 
-  await card.getByRole("button", { name: "Refresh now" }).click();
+  await card.getByRole("button", { name: "Try now" }).click();
 
   await expect(card.locator(".health")).toHaveClass(/available/);
   await expect(card.locator(".health")).toContainText("Available");
@@ -110,7 +110,7 @@ test("failed manual refresh keeps the existing source card and re-enables refres
 
   const shadow = page.locator("web-data-assistant-panel").locator(":scope");
   const card = shadow.locator(".source-card").filter({ hasText: "Weather API" });
-  const refresh = card.getByRole("button", { name: "Refresh now" });
+  const refresh = card.getByRole("button", { name: "Try now" });
 
   await refresh.click();
 

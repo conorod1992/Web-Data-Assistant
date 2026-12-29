@@ -40,9 +40,10 @@ async function mountPanel(page) {
 test("truncated JSON discovery is explicit and remains filterable", async ({ page }) => {
   await mountPanel(page);
   const shadow = page.locator("web-data-assistant-panel").locator(":scope");
+  await shadow.getByRole("button", { name: "Add source" }).click();
 
   await shadow.getByLabel("Source name").fill("Large API");
-  await shadow.getByLabel("URL").fill("https://example.test/large.json");
+  await shadow.getByLabel("URL", { exact: true }).fill("https://example.test/large.json");
   await shadow.getByRole("button", { name: "Load JSON" }).click();
 
   await expect(shadow.getByText("Loaded the source. Showing the first 250 selectable JSON values.")).toBeVisible();

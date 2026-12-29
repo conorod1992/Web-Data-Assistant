@@ -37,6 +37,18 @@ class WebDataEntityConfig:
     value_type: str = VALUE_TEXT
     long_text_policy: str | None = None
     expected_match_count: int | None = None
+    number_format: str = "auto"
+    optional_attributes: list[str] = field(default_factory=list)
+    operation: str | None = None
+    filter_path: str | None = None
+    filter_value: str | None = None
+    item_path: str | None = None
+    embedded_path: str | None = None
+
+    @property
+    def platform(self) -> str:
+        """Return the HA platform used by this entity."""
+        return "binary_sensor" if self.value_type == "binary" else "sensor"
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "WebDataEntityConfig":
@@ -46,8 +58,7 @@ class WebDataEntityConfig:
             name=str(data["name"]),
             path=data.get(CONF_PATH),
             attributes={
-                str(name): str(path)
-                for name, path in dict(data.get(CONF_ATTRIBUTES, {})).items()
+                str(name): str(path) for name, path in dict(data.get(CONF_ATTRIBUTES, {})).items()
             },
             selector=data.get(CONF_SELECTOR),
             index=int(data.get(CONF_INDEX, 0)),
@@ -58,6 +69,13 @@ class WebDataEntityConfig:
             value_type=data.get(CONF_VALUE_TYPE, VALUE_TEXT),
             long_text_policy=data.get(CONF_LONG_TEXT_POLICY),
             expected_match_count=data.get("expected_match_count"),
+            number_format=data.get("number_format", "auto"),
+            optional_attributes=list(data.get("optional_attributes", [])),
+            operation=data.get("operation"),
+            filter_path=data.get("filter_path"),
+            filter_value=data.get("filter_value"),
+            item_path=data.get("item_path"),
+            embedded_path=data.get("embedded_path"),
         )
 
     def as_dict(self) -> dict[str, Any]:
@@ -86,6 +104,13 @@ class WebDataEntityConfig:
             data[CONF_LONG_TEXT_POLICY] = self.long_text_policy
         if self.expected_match_count is not None:
             data["expected_match_count"] = self.expected_match_count
+        if self.number_format != "auto":
+            data["number_format"] = self.number_format
+        if self.optional_attributes:
+            data["optional_attributes"] = list(self.optional_attributes)
+        for key in ("operation", "filter_path", "filter_value", "item_path", "embedded_path"):
+            if (value := getattr(self, key)) is not None:
+                data[key] = value
         return data
 
 

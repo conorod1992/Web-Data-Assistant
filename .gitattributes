@@ -1,0 +1,2 @@
+# Review the Lit sources in frontend/. CI verifies this bundle byte for byte.
+custom_components/web_data_assistant/frontend/web-data-assistant-panel.js text eol=lf linguist-generated=true

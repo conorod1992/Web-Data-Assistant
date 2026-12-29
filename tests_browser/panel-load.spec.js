@@ -65,6 +65,7 @@ test("panel loads cleanly in Chromium", async ({ page }) => {
   await expect(shadow.getByRole("heading", { name: "Web Data Assistant", level: 1 })).toBeVisible();
   await expect(shadow.getByRole("heading", { name: "Configured sources", level: 2 })).toBeVisible();
   await expect(shadow.getByText("No Web Data Assistant sources have been created yet.")).toBeVisible();
+  await shadow.getByRole("button", { name: "Add source" }).click();
   await expect(shadow.getByRole("heading", { name: "1. Source", level: 2 })).toBeVisible();
   await expect(shadow.getByRole("button", { name: "Load JSON" })).toBeVisible();
 
@@ -86,8 +87,9 @@ test("guided JSON workflow saves selected values as separate sensors", async ({ 
   });
 
   const shadow = page.locator("web-data-assistant-panel").locator(":scope");
+  await shadow.getByRole("button", { name: "Add source" }).click();
   await shadow.getByLabel("Source name").fill("Carlow Weather");
-  await shadow.getByLabel("URL").fill("https://example.test/weather.json");
+  await shadow.getByLabel("URL", { exact: true }).fill("https://example.test/weather.json");
   await shadow.getByRole("button", { name: "Load JSON" }).click();
   await expect(shadow.getByText("Loaded 3 selectable JSON values.")).toBeVisible();
 
@@ -108,8 +110,8 @@ test("guided JSON workflow saves selected values as separate sensors", async ({ 
     window.__webDataMessages.find((message) => message.type === "web_data_assistant/create_source")
   );
   expect(createMessage.entities).toEqual([
-    { key: "current_temperature", name: "Outdoor Temperature", path: "/current/temperature", value_type: "number", unit: "°C" },
-    { key: "current_humidity", name: "Relative Humidity", path: "/current/humidity", value_type: "number", unit: "%" },
+    { key: "current_temperature", name: "Outdoor Temperature", path: "/current/temperature", value_type: "number", unit: "°C", device_class: "temperature", state_class: "measurement" },
+    { key: "current_humidity", name: "Relative Humidity", path: "/current/humidity", value_type: "number", unit: "%", device_class: "humidity", state_class: "measurement" },
   ]);
   expect(createMessage.long_text_policy).toBe("truncate");
 });
@@ -117,8 +119,9 @@ test("guided JSON workflow saves selected values as separate sensors", async ({ 
 test("one JSON sensor can use one value as state and others as attributes", async ({ page }) => {
   await mountPanel(page, { "web_data_assistant/preview_json": JSON_PREVIEW });
   const shadow = page.locator("web-data-assistant-panel").locator(":scope");
+  await shadow.getByRole("button", { name: "Add source" }).click();
   await shadow.getByLabel("Source name").fill("Carlow Weather");
-  await shadow.getByLabel("URL").fill("https://example.test/weather.json");
+  await shadow.getByLabel("URL", { exact: true }).fill("https://example.test/weather.json");
   await shadow.getByRole("button", { name: "Load JSON" }).click();
   await shadow.getByRole("button", { name: /One sensor \+ attributes/ }).click();
 
@@ -140,6 +143,7 @@ test("one JSON sensor can use one value as state and others as attributes", asyn
     name: "Carlow Weather",
     value_type: "number",
     path: "/current/temperature",
+    optional_attributes: ["humidity", "condition"],
     attributes: {
       humidity: "/current/humidity",
       condition: "/current/condition",
@@ -150,8 +154,9 @@ test("one JSON sensor can use one value as state and others as attributes", asyn
 test("root JSON object can be imported as structured attributes", async ({ page }) => {
   await mountPanel(page, { "web_data_assistant/preview_json": JSON_PREVIEW });
   const shadow = page.locator("web-data-assistant-panel").locator(":scope");
+  await shadow.getByRole("button", { name: "Add source" }).click();
   await shadow.getByLabel("Source name").fill("Weather document");
-  await shadow.getByLabel("URL").fill("https://example.test/weather.json");
+  await shadow.getByLabel("URL", { exact: true }).fill("https://example.test/weather.json");
   await shadow.getByRole("button", { name: "Load JSON" }).click();
   await shadow.getByRole("button", { name: /Import object as attributes/ }).click();
   await expect(shadow.getByText(/Nested objects and arrays remain structured/)).toBeVisible();
@@ -164,6 +169,7 @@ test("root JSON object can be imported as structured attributes", async ({ page 
     key: "weather_document",
     name: "Weather document",
     value_type: "text",
+    optional_attributes: ["current", "forecast"],
     attributes: {
       current: "/current",
       forecast: "/forecast",
