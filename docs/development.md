@@ -60,7 +60,7 @@ For local review open `coverage/python/html/index.html` or `coverage/browser/ind
 
 ## Real Home Assistant and Scrape
 
-The validation workflow starts independent HA instances on the minimum 2026.9.0, plus 2026.10.0, 2026.11.1 and 2026.12.0. Use a fresh virtual environment for each version, separate from the pytest environment. Install Node and Chromium as above for the full check. The HA service-description dependencies may require Python headers and a C++ compiler.
+The validation workflow starts independent HA instances on the minimum 2026.9.0, plus 2026.10.0, 2026.11.1 and 2026.12.0. Use a fresh virtual environment for each version, separate from the pytest environment. Install Node and Chromium as above for the full check. HA loads its camera and FFmpeg dependencies when opening Settings. On Ubuntu install `ffmpeg` and `libturbojpeg0` with apt. The HA service-description dependencies may also require Python headers and a C++ compiler.
 
 ```sh
 python3.14 -m venv .venv-live
