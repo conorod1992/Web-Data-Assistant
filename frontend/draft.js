@@ -32,6 +32,18 @@ export const operations = {
   sum: "Sum",
   average: "Average",
 };
+export function setOperation(row, operation) {
+  row.operation = operation;
+  if (!numericOp(operation)) return;
+  if (operation === "count" || row.value_type !== "number") {
+    // Counts describe the collection. A class or unit from a selected item
+    // (for example a temperature or a door) would describe the wrong value.
+    row.unit = "";
+    row.device_class = row.state_class = operation === "count" ? "none" : "auto";
+  }
+  row.value_type = "number";
+}
+
 const title = (text) =>
   text
     .replaceAll("_", " ")

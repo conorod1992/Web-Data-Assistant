@@ -568,3 +568,44 @@ test("binary and ISO types send native metadata without leftover numeric options
     ]);
   }
 });
+
+test("distinct filters can read two cities from one embedded list", async ({ page }) => {
+  const panel = await mount(page, { embedded: "/offers/0/price" });
+  await start(panel);
+  await button(panel, "Web page").click();
+  for (const name of ["Dublin", "Cork"]) {
+    await button(panel, "Find embedded data").click();
+    await field(panel, "New sensor name").fill(name);
+    // The existing reading has the same controls. Scope to the new selection.
+    await field(panel, "Use an embedded list").first().check();
+    await field(panel, "Filter by content").first().check();
+    await field(panel, "Equals").first().fill(name);
+    await button(panel, "Add sensor").click();
+  }
+  await expect(panel.locator(".scrape-value")).toHaveCount(2);
+  await button(panel, "Create in Home Assistant").click();
+  const [msg] = await calls(page, "create_source");
+  expect(msg.entities.map((e) => e.filter_value)).toEqual(["Dublin", "Cork"]);
+});
+
+test("counting matches clears the unit and device class of the item", async ({ page }) => {
+  const panel = await mount(page);
+  await start(panel);
+  await button(panel, "Web page").click();
+  await field(panel, "Current text or value").fill("Examples");
+  await button(panel, "Find matches").click();
+  await panel.locator(".match").first().click();
+  await field(panel, "New sensor name").fill("Temperatures");
+  await field(panel, "New sensor unit (optional)").fill("°C");
+  await field(panel, "Home Assistant type").selectOption("temperature");
+  await field(panel, "Statistics behavior").selectOption("measurement");
+  await field(panel, "When the list changes").selectOption("count");
+  await expect(field(panel, "New sensor unit (optional)")).toHaveValue("");
+  await button(panel, "Add sensor").click();
+  await button(panel, "Create in Home Assistant").click();
+  const [msg] = await calls(page, "create_source");
+  const [item] = msg.entities;
+  expect(item).toMatchObject({ operation: "count", value_type: "number" });
+  for (const key of ["unit", "device_class", "state_class", "expected_match_count"])
+    expect(item[key]).toBeUndefined();
+});

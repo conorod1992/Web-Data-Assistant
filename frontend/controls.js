@@ -2,7 +2,7 @@ import { html, nothing } from "lit";
 import { ifDefined } from "lit/directives/if-defined.js";
 import { repeat } from "lit/directives/repeat.js";
 import { classes, statistics, suggest } from "./metadata.js";
-import { numericOp, operations, asEntity } from "./draft.js";
+import { numericOp, operations, asEntity, setOperation } from "./draft.js";
 import { dayLink, httpAddress, rawHeaders, parseCurl } from "./request.js";
 
 export function input(label, value, onInput, opt = {}) {
@@ -393,8 +393,8 @@ export function settings(p, row, kind = "json") {
 
 export function listFields(p, row, embedded = false) {
   const set = (k, v) => {
-    row[k] = v;
-    if (numericOp(row.operation)) row.value_type = "number";
+    if (k === "operation") setOperation(row, v);
+    else row[k] = v;
     p.touch();
   };
   return html`<div class="grid">
