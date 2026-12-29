@@ -168,11 +168,11 @@ class WebDataEntity(CoordinatorEntity[WebDataCoordinator]):
             return
         if self._failure_mode() != FAILURE_KEEP_LAST:
             return
+        if not self._live_value_available() and not self._has_restored_value:
+            return
         max_stale = self._max_stale_minutes()
         last_success = self._effective_last_successful_update()
         if max_stale is None or last_success is None:
-            return
-        if not self._live_value_available() and not self._has_restored_value:
             return
 
         expires = last_success + timedelta(minutes=max_stale)
@@ -232,10 +232,16 @@ class WebDataEntity(CoordinatorEntity[WebDataCoordinator]):
         restored_timestamp = metadata.get("last_success") or last_state.attributes.get(
             "last_successful_update"
         )
+        # A legacy or damaged timestamp can be naive or calendar-invalid.
+        # Use the same HA timestamp fallback as for missing restore metadata.
+        self._restored_last_successful_update = last_state.last_updated
         if isinstance(restored_timestamp, str):
-            self._restored_last_successful_update = dt_util.parse_datetime(restored_timestamp)
-        if self._restored_last_successful_update is None:
-            self._restored_last_successful_update = last_state.last_updated
+            try:
+                parsed = dt_util.parse_datetime(restored_timestamp)
+            except ValueError:
+                parsed = None
+            if parsed is not None and parsed.tzinfo is not None:
+                self._restored_last_successful_update = parsed
         self._schedule_stale_expiry()
 
     @property
