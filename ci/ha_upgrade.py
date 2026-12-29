@@ -2,8 +2,10 @@
 
 import io
 import json
+import os
 import shutil
 import subprocess
+import time
 import zipfile
 from pathlib import Path
 
@@ -12,6 +14,7 @@ RELEASES = {
     "0.2.0": "42d2d1697ad3018e013cb1487720c2f215f0c75d",
     "0.6.1": "627d82d093cf1a65320c892c4b6cefc9b5f3a005",
     "0.6.0": "bb352df2c4f9b5a51a27623e64ee82d6c7d9583a",
+    "0.7.0": "aec69b4e116b8170635cfc93493bece1c4d17511",
 }
 
 
@@ -26,6 +29,11 @@ def upgrades(root, components, run):
             bundle.extractall(folder)
         installed = folder / "custom_components"
         assert json.loads((installed / DOMAIN / "manifest.json").read_text())["version"] == version
+        if version == "0.7.0":
+            # Reproduce heuristic freshness on a long-installed, unversioned bundle.
+            then = time.time() - 60 * 86400
+            for path in (installed / DOMAIN / "frontend").glob("*.js"):
+                os.utime(path, (then, then))
         run(folder, "previous")
         # Replace the integration directory as HACS does, with no files left over.
         installed.rename(folder / "previous")

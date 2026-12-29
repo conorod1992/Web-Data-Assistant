@@ -30,7 +30,7 @@ async function mount(page, { existing = false } = {}) {
   });
   await page.goto("https://wda.test/");
   await page.evaluate(async ({ fixture, existingSource }) => {
-    await import("/web_data_assistant/frontend/web-data-assistant-panel-entry.js");
+    await import("/web_data_assistant/frontend/web-data-assistant-panel.js?v=test");
     window.__messages = [];
     window.__testFailure = false;
     window.__delayTest = false;

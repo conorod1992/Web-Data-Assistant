@@ -1,4 +1,4 @@
-import { resolved } from "./metadata.js";
+import { normalizeUnit, resolved, suggestedFormat } from "./metadata.js";
 import { request } from "./request.js";
 
 export const slug = (s) =>
@@ -53,8 +53,10 @@ const title = (text) =>
 function known(entity) {
   return {
     ...entity,
+    number_format: entity.number_format || "auto",
     value_type:
-      entity.unit && (!entity.value_type || entity.value_type === "text")
+      (entity.unit || entity.device_class === "temperature") &&
+      (!entity.value_type || entity.value_type === "text")
         ? "number"
         : entity.value_type || "text",
     device_class: entity.device_class || "none",
@@ -84,8 +86,9 @@ export function asEntity(row) {
     if (row.item_path && row.operation !== "count") item.item_path = row.item_path;
   }
   if (value_type === "number") {
-    if (row.unit?.trim()) item.unit = row.unit.trim();
-    if (row.number_format && row.number_format !== "auto") item.number_format = row.number_format;
+    if (row.unit?.trim()) item.unit = normalizeUnit(row.unit);
+    const format = row.number_format || suggestedFormat(row);
+    if (format !== "auto") item.number_format = format;
     Object.assign(item, resolved(row));
   } else if (
     value_type === "binary" &&
@@ -94,6 +97,16 @@ export function asEntity(row) {
   ) {
     item.device_class = row.device_class;
   }
+  if (value_type === "binary" || value_type === "boolean") {
+    for (const key of ["on_words", "off_words"]) {
+      const words = (row[key] || []).map((s) => s.trim()).filter(Boolean);
+      if (words.length) item[key] = words;
+    }
+  }
+  if (value_type === "date" && row.date_format && row.date_format !== "iso")
+    item.date_format = row.date_format;
+  if (value_type === "timestamp" && row.time_format && row.time_format !== "auto")
+    item.time_format = row.time_format;
   return item;
 }
 
@@ -103,6 +116,7 @@ export class Draft {
   constructor(mode = "create", config = {}, issue = null) {
     this.mode = mode;
     this.target = ["edit", "repair"].includes(mode) ? config.entry_id : null;
+    this.baseRevision = config.base_revision;
     if (["edit", "repair"].includes(mode) && !this.target) throw Error("Source identifier missing.");
     this.issue = issue;
     this.original = structuredClone(config.entities || []);
@@ -327,6 +341,15 @@ export class Draft {
     return [asEntity(row), ...result];
   }
 
+  legacyTemperature(row) {
+    return (
+      this.target &&
+      row.device_class === "temperature" &&
+      !row.unit &&
+      this.original.some((old) => old.key === row.key && old.device_class === "temperature" && !old.unit)
+    );
+  }
+
   validationError() {
     if (this.jsonMode !== "values") {
       const names = this.fields.filter((f) => f !== this.stateRow).map((f) => f.attributeName.trim());
@@ -348,8 +371,9 @@ export class Draft {
         (!Number.isSafeInteger(e.expected_match_count) || e.expected_match_count <= e.index)
       )
         return "Expected matches must be a whole number greater than the match index.";
-      if (e.device_class === "temperature" && !["°C", "°F", "K"].includes(e.unit))
-        return "Choose °C, °F or K for temperature.";
+      if (e.device_class === "temperature" && !["°C", "°F", "K"].includes(e.unit)) {
+        if (!this.legacyTemperature(e)) return e.name + " · Choose °C, °F or K for temperature.";
+      }
       if (e.selector && (!Number.isInteger(e.index) || e.index < 0))
         return "Choose a non-negative match index.";
     }
@@ -363,6 +387,7 @@ export class Draft {
         entry_id: this.target,
         entity_key: this.issue.key,
       };
+      if (this.baseRevision) msg.base_revision = this.baseRevision;
       if (this.form.source_type === "json") msg.path = this.replacement;
       else {
         const { selector, index, expected_match_count } = this.pendingPage;
@@ -383,10 +408,11 @@ export class Draft {
       long_text_policy: form.long_text_policy,
       entities: this.append ? [...this.original, ...this.entities()] : this.entities(),
     };
-    if (form.failure_mode === "keep_last" && form.max_stale_minutes)
+    if (form.failure_mode !== "unavailable" && form.max_stale_minutes)
       msg.max_stale_minutes = Number(form.max_stale_minutes);
     if (editing) {
       msg.entry_id = this.target;
+      if (this.baseRevision) msg.base_revision = this.baseRevision;
       if (this.unverified) msg.save_unverified = true;
     }
     return msg;

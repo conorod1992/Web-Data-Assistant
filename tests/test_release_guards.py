@@ -38,7 +38,7 @@ def test_log_guard_rejects_unexpected_events(name, level, message):
 
 def test_log_guard_expected_failure_is_scoped_to_its_boot():
     coordinator = logging.getLogger("custom_components.web_data_assistant.coordinator")
-    message = "Error fetching Station source data: Source returned HTTP 503"
+    message = "Error fetching Local weather source data: Source returned HTTP 503"
     with CheckLogs(offline=True):
         coordinator.error(message)
     with pytest.raises(AssertionError, match="503"), CheckLogs():

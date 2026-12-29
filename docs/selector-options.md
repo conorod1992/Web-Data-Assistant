@@ -28,7 +28,7 @@ For a page containing `<ul id="news">` with links in each list item, test `#news
 
 | Setting | If a page grows from 10 links to 11 |
 | --- | --- |
-| Strict | The reading becomes unavailable because the expected count changed. Use this when a change in layout needs review. |
+| Strict | A change in the expected count triggers a reading error. The sensor becomes unavailable unless you chose to keep the last value on reading failures. Use this when a change in layout needs review. |
 | Flexible | HA reads the same zero-based index as long as that index exists. |
 | First / Last | HA reads the first or last matching link. Use **First** for the latest headline if it appears at the top. |
 | Exactly one | HA requires a unique match. Refine the selector if it returns multiple elements. |

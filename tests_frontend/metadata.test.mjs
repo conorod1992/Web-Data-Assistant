@@ -27,7 +27,7 @@ const examples = [
   ["Rain rate", "mm/h", "precipitation_intensity"],
   ["Bandwidth", "Mbit/s", "data_rate"],
   ["Weight", "kg", "weight"],
-  ["Volume", "L", "volume"],
+  ["Volume", "L", "volume", ""],
   ["Flow rate", "L/min", "volume_flow_rate"],
   ["CO2", "ppm", "carbon_dioxide"],
   ["Carbon monoxide", "ppm", "carbon_monoxide"],

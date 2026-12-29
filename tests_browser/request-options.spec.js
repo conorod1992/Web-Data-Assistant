@@ -49,7 +49,7 @@ test("advanced request, keep-last and long-text defaults are preserved", async (
   await shadow.getByLabel("Verify SSL certificate").uncheck();
 
   await shadow.getByLabel("Update interval (minutes)").fill("17");
-  await shadow.getByLabel("If the source cannot be reached").selectOption("keep_last");
+  await shadow.getByLabel("When an update fails").selectOption("keep_last");
   await shadow.getByLabel("Maximum age of retained value (minutes)").fill("60");
   await shadow.getByLabel("Default handling if a state exceeds 255 characters").selectOption("attribute_only");
 

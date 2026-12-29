@@ -37,6 +37,7 @@ from .const import (
     DEFAULT_SCAN_INTERVAL_MINUTES,
     DEFAULT_VERIFY_SSL,
     DOMAIN,
+    FAILURE_MODES,
     MAX_RESPONSE_BYTES,
     METHOD_GET,
     SOURCE_JSON,
@@ -190,6 +191,7 @@ def _entry_snapshot(hass: HomeAssistant, entry: ConfigEntry) -> dict[str, Any]:
                         "key": str(key),
                         "name": str(entity.get("name") or key),
                         "error": str(error),
+                        "code": coordinator.data.error_codes[key],
                         "target": target,
                         "repairable": repairable,
                     }
@@ -236,7 +238,9 @@ def _entry_snapshot(hass: HomeAssistant, entry: ConfigEntry) -> dict[str, Any]:
         "extraction_issues": extraction_issues,
         "last_successful_update": last_successful_update,
         "last_checked": (
-            coordinator.last_checked.isoformat() if coordinator and coordinator.last_checked else None
+            coordinator.last_checked.isoformat()
+            if coordinator and coordinator.last_checked
+            else None
         ),
     }
 
@@ -245,7 +249,8 @@ def _editable_source(entry: ConfigEntry) -> dict[str, Any]:
     """Return the full stored source config for an explicit admin edit action."""
     return {
         "entry_id": entry.entry_id,
-        "source_name": entry.data.get(CONF_SOURCE_NAME, entry.title),
+        "base_revision": entry.modified_at.isoformat(),
+        "source_name": entry.title,
         "source_type": entry.data.get(CONF_SOURCE_TYPE),
         "url": entry.data.get(CONF_URL, ""),
         "method": entry.data.get(CONF_METHOD, METHOD_GET),
@@ -271,6 +276,29 @@ def _editable_source(entry: ConfigEntry) -> dict[str, Any]:
         ),
         "entities": entry.data.get(CONF_ENTITIES, []),
     }
+
+
+def _source_changed(
+    hass: HomeAssistant,
+    entry: ConfigEntry,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> bool:
+    """Do not apply a resumed edit over another tab's changes or HA options."""
+    # Older clients omit the revision. Still protect them from a change that
+    # takes place while the remote server is responding.
+    revision = entry.modified_at.isoformat()
+    if (
+        hass.config_entries.async_get_entry(entry.entry_id) is not entry
+        or msg.setdefault("base_revision", revision) != revision
+    ):
+        connection.send_error(
+            msg["id"],
+            "source_changed",
+            "This source changed while you were editing. Reopen it from Sources to see the latest settings.",
+        )
+        return True
+    return False
 
 
 async def _validate_update(hass: HomeAssistant, msg: dict[str, Any]) -> None:
@@ -321,6 +349,7 @@ async def websocket_get_source(
     {
         vol.Required("type"): f"{DOMAIN}/update_source",
         vol.Required("entry_id"): str,
+        vol.Optional("base_revision"): str,
         vol.Optional("save_unverified", default=False): bool,
         **SOURCE_FIELDS,
     }
@@ -339,10 +368,15 @@ async def websocket_update_source(
         connection.send_error(msg["id"], "not_found", "Source was not found")
         return
 
+    if _source_changed(hass, entry, connection, msg):
+        return
     try:
         await _validate_update(hass, msg)
     except (WebDataError, KeyError, TypeError, ValueError) as err:
-        connection.send_error(msg["id"], "validation_failed", str(err))
+        connection.send_error(msg["id"], getattr(err, "code", "validation_failed"), str(err))
+        return
+
+    if _source_changed(hass, entry, connection, msg):
         return
 
     def identities(items):
@@ -385,17 +419,19 @@ async def _validate_replacement_entity(
     hass: HomeAssistant,
     entry: ConfigEntry,
     entity: dict[str, Any],
-) -> None:
+) -> dict[str, Any]:
     """Validate one replacement without requiring sibling entities to work."""
     draft = {**entry.data, CONF_ENTITIES: [entity]}
     await check_config(hass, draft)
     await verify_sample(hass, draft)
+    return draft[CONF_ENTITIES][0]
 
 
 @websocket_api.websocket_command(
     {
         vol.Required("type"): f"{DOMAIN}/repair_entity",
         vol.Required("entry_id"): str,
+        vol.Optional("base_revision"): str,
         vol.Required("entity_key"): str,
         vol.Optional(CONF_PATH): vol.All(str, vol.Length(max=2000)),
         vol.Optional("selector"): vol.All(str, vol.Length(max=2000)),
@@ -419,6 +455,8 @@ async def websocket_repair_entity(
         connection.send_error(msg["id"], "not_found", "Source was not found")
         return
 
+    if _source_changed(hass, entry, connection, msg):
+        return
     entities = [dict(entity) for entity in entry.data.get(CONF_ENTITIES, [])]
     entity_index = next(
         (
@@ -477,11 +515,13 @@ async def websocket_repair_entity(
             replacement["expected_match_count"] = msg["expected_match_count"]
 
     try:
-        await _validate_replacement_entity(hass, entry, replacement)
+        replacement = await _validate_replacement_entity(hass, entry, replacement)
     except (WebDataError, KeyError, TypeError, ValueError) as err:
         connection.send_error(msg["id"], "validation_failed", str(err))
         return
 
+    if _source_changed(hass, entry, connection, msg):
+        return
     new_data = dict(entry.data)
     entities[entity_index] = replacement
     new_data[CONF_ENTITIES] = entities
@@ -568,7 +608,7 @@ _RECIPE = vol.Schema(
         vol.Required(CONF_METHOD): vol.In(["GET", "POST"]),
         vol.Required("body_format"): vol.In(BODY_FORMATS),
         vol.Required(CONF_SCAN_INTERVAL): vol.All(int, vol.Range(min=1, max=1440)),
-        vol.Required(CONF_FAILURE_MODE): vol.In(["keep_last", "unavailable"]),
+        vol.Required(CONF_FAILURE_MODE): vol.In(FAILURE_MODES),
         vol.Required(CONF_LONG_TEXT_POLICY): vol.In(["truncate", "attribute_only", "unavailable"]),
         vol.Required(CONF_MAX_STALE_MINUTES): vol.Any(
             None, vol.All(int, vol.Range(min=1, max=525600))

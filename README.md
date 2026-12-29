@@ -4,14 +4,14 @@ Track a price, the outdoor temperature or whether a shop is open. Copy the value
 
 ## Install and get started
 
-Web Data Assistant 0.7.0 targets Home Assistant 2026.9 or later.
+Web Data Assistant 0.8.0 targets Home Assistant 2026.9 or later.
 
 1. For a tagged release, add [this repository](https://github.com/conorod1992/Web-Data-Assistant) to HACS as a custom integration repository and download Web Data Assistant. To test a branch manually, copy its entire `custom_components/web_data_assistant` folder into your Home Assistant `config/custom_components` directory. The compiled panel is included.
 2. Restart Home Assistant. As an administrator, go to **Settings → Devices & services → Add integration → Web Data Assistant**.
 3. This opens standard HA setup and registers **Web Data Assistant** in the sidebar. Select **open the guided setup** for the walkthrough. To continue in Settings, give the website or service a name, choose where the reading appears and paste its address. Tick the connection settings box only if the service requires extra details.
 4. In the sidebar panel, choose **Try an example** to practise with a temperature, price, opening status, weather report or electricity price. The examples use built-in data. They never contact a website or create a sensor.
 
-Already using the integration? Your saved sources stay in place. Select **Edit** to see a source's settings even when the website is offline. **Add a web sensor → Full editor** takes you straight to the complete set of controls.
+Already using the integration? Your saved sources stay in place. After restarting Home Assistant, reload an open dashboard tab to pick up the new panel. Select **Edit** to see a source's settings even when the website is offline. **Add a web sensor → Full editor** takes you straight to the complete set of controls.
 
 ## Create your first sensor
 
@@ -27,7 +27,9 @@ Select **Add a web sensor**. Start with **On a website** if you normally visit a
 3. **Name your sensor.** Check the suggested name, unit and preview. Use **Reading options** to change how Home Assistant interprets the value. Choose **Check readings** to test a fresh response.
 4. **Review and create.** Confirm the reading and update interval. Open **Change update settings** to rename the source or decide what happens when it goes offline. Select **Create sensor** or **Create sensors**.
 
-After saving, open the sensor to check it in Home Assistant, choose **Add another reading** to reuse the same connection, or select **Done**. Back keeps your selections within the guide. Changing the link or starting a new search can replace them, so the guide asks first. Drafts are temporary. Finish or cancel before leaving the panel.
+After saving, open the sensor to check it in Home Assistant, choose **Add another reading** to reuse the same connection, or select **Done**. Back keeps your selections within the guide. Changing the link or starting a new search can replace them, so the guide asks first. You can also select **Add reading** on any saved source.
+
+If Home Assistant suspends a hidden tab while you copy a value, select **Continue setup** when you return. The draft stays in memory in that tab for the same signed-in connection. Browser Back and sidebar navigation ask before discarding changes. Reloading or closing the tab clears the draft. The panel never puts your unfinished request in browser storage or history.
 
 For more control, open **More ways to set up** in the first two steps. The full editor keeps the connection and chosen readings. It offers the original data tree, grouped readings, calculations and custom matching rules. Use **Test readings** before **Create in Home Assistant**.
 
@@ -41,7 +43,7 @@ In the full editor, **Show readings** retrieves a sample through Home Assistant.
 | Group readings on one sensor | Choose a reading for the state or use `Loaded`. Give the other fields attribute names. |
 | Keep a complete group of data | Select the root or a nested object. Each direct field becomes an attribute. Nested objects and arrays stay structured. You can choose a scalar field for the state. |
 
-**Optional if missing** lets an absent field drop out of the attributes. For example, a weather service can omit `rain` on dry days without interrupting the temperature. New attributes default to optional. Existing required fields stay required until you change them. A missing state or required field makes only its own entity unavailable.
+**Optional if missing** lets an absent field drop out of the attributes. For example, a weather service can omit `rain` on dry days without interrupting the temperature. New attributes default to optional. Existing required fields stay required until you change them. A missing path is an error for that reading. A field that is present with the value `null` means the service has no reading yet. Home Assistant shows **Unknown** until a value arrives. You can edit the source or add more readings in the meantime. A null value never triggers a repair or brings back an older measurement.
 
 HA reserves some attribute names. A field named `icon` is published as `web_icon`. If that alias is taken, another `web_` prefix prevents a collision. A regular `data` attribute keeps its name. The full-document mode in the standard setup flow uses `data` for the entire response.
 
@@ -64,13 +66,13 @@ In the guide, open **Follow an item by name** and choose **Stations**. Identify 
 
 In the full editor, open **Pick list items by content or calculate a result** and choose `/stations`. Set **List operation** to **Exactly one**. Enable **Filter by content**, enter `/name` for **Where field**, `Dublin` for **Equals** and `/temperature` for **Return field**. Choose **Number** and set the unit to `°C`. Test the reading. The native result is `14.6`, even when Dublin moves to the first row.
 
-Filters use exact, case-sensitive equality on a scalar. An item without the filter field is skipped. **Exactly one** reports zero or multiple matches. **First** and **Last** use response order. **Count** returns zero for an empty selection. **Minimum**, **Maximum**, **Sum** and **Average** require numeric readings. A missing or invalid required operand causes a visible extraction error.
+Filters use exact, case-sensitive equality on a scalar. An item without the filter field is skipped. **Exactly one** reports zero or multiple matches. **First** and **Last** use response order. **Count** returns zero for an empty selection. **Minimum**, **Maximum**, **Sum** and **Average** require numeric readings. A missing or invalid required operand causes a visible extraction error. If a number is explicitly `null`, the result stays **Unknown** so a partial sum cannot be mistaken for the total.
 
 ## Web page readings
 
 For most pages the guide finds the reading automatically. To fine-tune the match, open **Full editor → Web page**.
 
-1. Select **Open page** to inspect the site in another tab. Paste the current text, such as `14.6 °C`, and select **Find matches**. Pasted tabs, repeated spaces and decimals split across markup are supported.
+1. Select **Open page** to inspect the site in another tab. Paste the current text, such as `14.6 °C`, and select **Find matches**. Search accepts tabs, repeated spaces, decimals split across markup and either `14.6°C` or `14.6 °C`. Your reading keeps its punctuation, including the space after a comma in `Dec 29, 2026`.
 2. If several elements match, choose by context. Matches are buttons you can reach with Tab and activate with Enter or Space.
 3. Name the reading, check its type and unit, then choose **Add sensor**. Repeat for other readings from this page. HA fetches and parses the page once per polling cycle.
 4. Choose how to handle changes in a list. For a top headline, choose a selector covering the headlines and select **First**. **Strict** detects a changed number of matches. **Flexible** keeps a fixed index. See the [selector guide](docs/selector-options.md) for examples and custom CSS.
@@ -89,10 +91,12 @@ The integration never executes site scripts. If the browser downloads the readin
 | Number | A validated number from a JSON number, numeric string or page text. To turn text into a number, select **Reading options → Value type → Number**. In the full editor, entering a unit also switches text to Number. |
 | True / false text | A normal sensor whose state is `true` or `false`. |
 | On/off (binary sensor) | A native `binary_sensor` with an optional type such as Door or Motion. |
-| Date | A native date such as `2026-12-29`. |
-| Date and time | A native timestamp. Include an offset or `Z`, for example `2026-12-29T14:30:00Z`. |
+| Date | A native date such as `2026-12-29`. For `03/04/2026`, choose **Day first** or **Month first**. |
+| Date and time | An ISO timestamp or a Unix time. Automatic detects 10-digit seconds and 13-digit milliseconds. For other lengths, select the time format explicitly. |
 
-Boolean readings accept `1/0`, `true/false`, `yes/no`, `on/off`, `open/closed` and `active/inactive`. Unrecognised values become extraction errors.
+Boolean readings accept `1/0`, `true/false`, `yes/no`, `on/off`, `open/closed` and `active/inactive`. Under **Reading options**, add other phrases for each state, one per line. For example, use `Open now` for on and `Back later` for off. The complete phrase must match. Capitalisation does not matter. Unknown phrases are reported as reading errors.
+
+A date and time without an offset uses the Home Assistant time zone. If the clocks skip that time or repeat it, include an explicit offset such as `+01:00` or `Z` to identify the instant.
 
 **Number format** uses the same conversion during preview, validation and polling. Enter the matching source unit to remove its suffix. For prices, use the matching currency symbol or a recognised code such as `GBP`, `EUR` or `USD`. A price cannot be converted into a different currency or measurement. Minus signs and grouped digits are supported. The number shown beside the field is the native reading. HA can display it in a different unit.
 
@@ -101,10 +105,16 @@ Boolean readings accept `1/0`, `true/false`, `yes/no`, `on/off`, `open/closed` a
 | `14.6 °C` | Automatic, unit `°C` | 14.6 |
 | `£1,234.56` | Automatic, unit `GBP` | 1234.56 |
 | `1.234,56 €` | Automatic, unit `EUR` | 1234.56 |
+| `14.6°` | Unit `°C` if the website uses Celsius | 14.6 |
+| `GBP 12.99` | Unit `GBP` | 12.99 |
+| `€0.25/kWh` | Unit `EUR/kWh` | 0.25 |
+| `₹1,23,456` | Unit `INR` | 123456 |
 | `1,234` | Decimal point | 1234 |
 | `1,234` | Decimal comma | 1.234 |
 
-Automatic mode asks for a format when text is ambiguous, including `1,234` and `1.234`. This avoids silently scaling a value by 1,000. Native JSON numbers are already unambiguous. Invalid readings such as `N/A` make the affected entity unavailable.
+Check the suggested number format before saving. For example, after `9.87 kWh` the panel reads `12.345 kWh` as 12.345. For `£999` it suggests a decimal point so a later `£1,049` becomes 1049. If the sample gives too little information, choose the site's format under **Reading options**. Automatic leaves ambiguous text such as `1,234` unresolved without a reliable convention. Native JSON numbers are unambiguous.
+
+New numeric readings labelled as a price or tariff, and readings with a recognised currency or rate such as `EUR/kWh`, use **Measurement** so Home Assistant can keep long-term statistics. Existing settings stay in place. To enable statistics on an older price sensor, choose **Edit**, set its value type to **Number** and select **Measurement** under **History and statistics**.
 
 The panel suggests HA device and state classes for recognised readings. Select **None** to opt out. Temperature needs `°C`, `°F` or `K`. Use **Measurement** for a current reading, **Total** for an accumulated quantity that can rise or fall, or **Total increasing** for an appropriate monotonically increasing meter. Choose only a combination that matches the source. HA controls statistics and unit conversion.
 
@@ -119,11 +129,13 @@ HA states have a 255-character limit. The default truncates longer text and keep
 - Requests time out after 20 seconds. Responses are limited to 2,000,000 bytes. HA honours byte-order marks, HTTP encodings and HTML character-set declarations. Polling intervals range from 1 to 1,440 minutes.
 - **Use read-only endpoints.** Loading, testing, saving, reloading and polling can each send real requests, including POST. Saving without verification still lets HA try the source during reload.
 
+If a request fails during setup in HA Settings, your connection details remain in the open form for correction. Clear a header before retrying to remove it.
+
 Only HA administrators can use the panel and its WebSocket commands. Source cards and diagnostics show the URL origin only. Stored connection details are available to administrators opening Edit, Duplicate or Repair. Treat HA configuration files and backups as sensitive. Selected readings and attributes can appear in HA states, history and automations. Avoid selecting credentials as readings.
 
 ### Share a setup
 
-**Export** opens a review of a versioned JSON recipe. It includes names, extraction rules, filters, method, body format and polling preferences. It omits the entire URL, headers, body, certificate override, entry ID and fetched samples. Review your own names, paths, filters and custom selectors for private information before downloading or sharing.
+**Export** opens a review of a versioned JSON recipe. It includes names, extraction rules, filters, method, body format and polling preferences. It omits the entire URL, headers, body, certificate override, entry ID and fetched samples. Review your own names, paths, filters, on/off phrases and custom selectors for private information before downloading or sharing.
 
 **Import** accepts a file or text under **Paste or inspect setup text**. **Review import** opens a new draft with a blank address and certificate verification enabled. Supply your own URL, credentials and any required body. Import alone makes no request and changes no saved entry. Use **Duplicate** for a private copy on the same HA instance that retains the request settings.
 
@@ -140,13 +152,23 @@ The source list shows live HA values. Select a reading for its HA details or the
 | Missing attribute, list or embedded reading | Use **Edit** to update or remove the saved path, mark an attribute optional, or change the list rule. |
 | Source cannot be verified yet | In **Edit**, enable **Save now and reconnect later**. HA still checks the structure, request settings, selectors and sensor metadata. Check the card after reloading. |
 
+The panel uses the source name from Home Assistant. If another tab changes that source while you edit, reopen it to see the latest settings. Older temperature readings without units can stay in place during unrelated edits. Add the correct unit to enable temperature conversion.
+
 New sources, copies, imports and normal edits are verified against a fresh response. A failed edit or repair reload restores the saved settings and reports the failure near Save. Retaining a sensor key on the same HA platform preserves its unique ID. Moving between a sensor and a binary sensor changes the HA domain. Removing a reading cleans up its registry entry after the new configuration loads. **Delete** removes the entire source after confirmation.
 
 ### Availability, history and Repairs
 
-If a source fails, choose **Mark unavailable** or **Keep last value**. Retention uses the original native value, unit and last successful time, including across offline restarts. Clearing the maximum age in the panel or **Configure** removes the expiry. A configured limit is enforced at the deadline. After upgrading, an old display-only reading in a different unit stays unavailable until a successful fetch.
+Under **When an update fails**, choose what Home Assistant should show.
 
-A working source with an invalid reading leaves that reading unavailable, even with retention enabled. Other readings continue updating. HA hides extra attributes on unavailable entities. Each source therefore has a **Source status** diagnostic sensor with states `ok`, `source_error` and `extraction_error`. Its error attributes and the panel remain available for troubleshooting. HA Repairs raises a warning for a broken reading or three consecutive source failures and clears it on recovery.
+| Choice | What happens |
+| --- | --- |
+| Mark unavailable | A failed request affects the source. A failed reading affects only that sensor. |
+| Keep the last value if the website is offline | Keeps readings through connection failures. A value such as `N/A` still marks just that sensor unavailable. |
+| Keep the last value if the website or reading fails | Also keeps the last good value through a missing path, changed page or invalid reading. Check the time shown beside it before relying on it. |
+
+Retention uses the original native value, unit and last successful time, including across offline restarts. Clearing the maximum age in the panel or **Configure** removes the expiry. A configured limit is enforced at the deadline. After upgrading, an old display-only reading in a different unit stays unavailable until a successful fetch.
+
+Each retained reading has its own age. Successful updates to other readings cannot extend it. HA hides extra attributes on unavailable entities. Each source therefore has a **Source status** diagnostic sensor with states `ok`, `source_error` and `extraction_error`. Its error attributes and the panel remain available for troubleshooting. HA Repairs warns when the same reading fails two checks in a row or the source fails three consecutive times. The panel shows the first failure immediately. Warnings clear on recovery.
 
 GET polls can reuse `ETag` and `Last-Modified`. A valid `304 Not Modified` counts as successful contact. Validators reset on a new dated URL or restart. The latest success time is tracked outside ordinary live state attributes, so unchanged polls do not trigger plain state-change automations or add timestamp-only history. During retention, `source_available` is false and `last_successful_update` identifies the retained sample.
 

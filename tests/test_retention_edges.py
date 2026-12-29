@@ -44,7 +44,7 @@ def add_entry(hass, kind="number", **settings):
     return entry
 
 
-async def offline(hass, entry, value, attrs, extra=None):
+async def offline(hass, entry, value, attrs, extra=None, *, response=None):
     domain = "binary_sensor" if entry.data["entities"][0]["value_type"] == "binary" else "sensor"
     row = er.async_get(hass).async_get_or_create(
         domain,
@@ -58,12 +58,48 @@ async def offline(hass, entry, value, attrs, extra=None):
         mock_restore_cache(hass, [previous])
     else:
         mock_restore_cache_with_extra_data(hass, [(previous, extra)])
-    with patch(FETCH, side_effect=WebDataConnectionError("Offline")):
+    with patch(FETCH, side_effect=[response or WebDataConnectionError("Offline")]):
         assert await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
     state = hass.states.get(row.entity_id)
     assert state is not None
     return state
+
+
+@pytest.mark.parametrize(
+    ("mode", "value", "expected"),
+    [
+        ("keep_last", "N/A", "unavailable"),
+        ("keep_last_reading", "N/A", "21"),
+        ("keep_last_reading", None, "unknown"),
+    ],
+)
+async def test_restart_with_invalid_or_empty_input(hass, freezer, mode, value, expected):
+    """Only opt-in retention can use a previous reading after a conversion failure."""
+    freezer.move_to(START + timedelta(minutes=19))
+    entry = add_entry(hass, unit="°C", device_class="temperature")
+    hass.config_entries.async_update_entry(entry, options={"failure_mode": mode})
+    extra = WebRestoreData(21, "°C", START.isoformat(), "number").as_dict()
+    state = await offline(
+        hass,
+        entry,
+        "69.8",
+        {"unit_of_measurement": "°F"},
+        extra,
+        response=FetchResponse(200, "application/json", "", {"x": value}),
+    )
+    assert state.state == expected
+    if expected == "21":
+        assert state.attributes["last_successful_update"] == START.isoformat()
+        assert state.attributes["source_available"]
+        end = START + timedelta(minutes=20)
+        freezer.move_to(end)
+        async_fire_time_changed_exact(hass, end)
+        await hass.async_block_till_done()
+        assert hass.states.get(state.entity_id).state == "unavailable"
+    with patch(FETCH, return_value=FetchResponse(200, "application/json", "", {"x": "12.5 °C"})):
+        await entry.runtime_data.async_refresh()
+    assert hass.states.get(state.entity_id).state == "12.5"
 
 
 @pytest.mark.parametrize(

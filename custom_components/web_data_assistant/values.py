@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 import re
 import unicodedata
-from datetime import date, datetime
+from datetime import UTC, date, datetime, tzinfo
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
@@ -44,8 +44,17 @@ _CURRENCY_SYMBOLS = {
     "ILS": "₪",
     "VND": "₫",
     "PHP": "₱",
+    "CHF": "Fr",
+    "SEK": "kr",
+    "NOK": "kr",
+    "DKK": "kr",
+    "PLN": "zł",
+    "ZAR": "R",
 }
 _GROUP = re.compile(r"[0-9]{1,3}(?: [0-9]{3})+")
+_INDIAN_GROUP = re.compile(r"[0-9]{1,2}(?:,[0-9]{2})+,[0-9]{3}")
+_ON = {"1", "true", "yes", "on", "open", "active"}
+_OFF = {"0", "false", "no", "off", "closed", "inactive"}
 # HA and integration attributes must never be supplied by a remote document.
 _RESERVED = {
     "attribution",
@@ -87,25 +96,74 @@ def attribute_names(config: WebDataEntityConfig) -> dict[str, str]:
     return names
 
 
+def is_price_unit(unit: str) -> bool:
+    """A price is a measurement, not cumulative consumption or a balance."""
+    currency = unit.partition("/")[0]
+    return currency in _CURRENCY_SYMBOLS or (
+        len(currency) == 1 and unicodedata.category(currency) == "Sc"
+    )
+
+
+def number_format(sample: Any, unit: str | None) -> str:
+    """Learn punctuation from one textual reading. JSON numbers are already native."""
+    if not isinstance(sample, str):
+        return "auto"
+    # Inspect only the numeric token, not separators in a unit or currency.
+    match = re.search(r"[.,]?[0-9][0-9., ]*", sample)
+    if match:
+        body = match[0].strip()
+        if "." in body and "," in body:
+            return "decimal_dot" if body.rfind(".") > body.rfind(",") else "decimal_comma"
+        for sep, direct, grouped in (
+            (".", "decimal_dot", "decimal_comma"),
+            (",", "decimal_comma", "decimal_dot"),
+        ):
+            if body.count(sep) > 1:
+                return grouped
+            if sep in body and not re.fullmatch(r"[1-9]\d{0,2}[.,]\d{3}", body):
+                return direct
+    # Integer samples alone give no evidence for a separator. Only use
+    # currency conventions where the setup UI can show a specific default.
+    currency = (unit or "").split("/")[0]
+    if currency in {"GBP", "INR", "£", "₹"} or re.search(r"£|₹|GBP|INR", sample):
+        return "decimal_dot"
+    return "auto"
+
+
 def _normalise_number(text: str, unit: str | None, fmt: str) -> str:
     """Remove a known suffix and verify grouping before dropping separators."""
     if len(text) > 256:
         raise ValueError(_INVALID_NUMBER)
-    text = " ".join(text.split()).replace("−", "-")
+    text = " ".join(text.split()).replace("−", "-").replace("µ", "μ")
+    unit = (unit or "").replace("µ", "μ")
+    currency, slash, denominator = unit.partition("/")
+    if fmt == "auto":
+        fmt = number_format(text, unit)
     if unit and text.endswith(unit):
         text = text.removesuffix(unit).rstrip()
+    elif unit in ("°C", "°F") and text.endswith("°"):
+        text = text[:-1].rstrip()
+    elif slash and is_price_unit(currency) and text.endswith("/" + denominator):
+        text = text.removesuffix("/" + denominator).rstrip()
     elif not unit and text.endswith("%"):
         text = text[:-1].rstrip()
     sign = ""
     if text.startswith(("+", "-")):
         sign, text = text[0], text[1:].lstrip()
     symbol = None
-    if text and unicodedata.category(text[0]) == "Sc":
+    if text[:3] in _CURRENCY_SYMBOLS:
+        code = text[:3]
+        if unit and currency not in (code, _CURRENCY_SYMBOLS[code]):
+            raise ValueError(
+                "Check the currency code and unit. Currency conversion is not supported."
+            )
+        currency, text = code, text[3:].lstrip()
+    elif text and unicodedata.category(text[0]) == "Sc":
         symbol, text = text[0], text[1:].lstrip()
     elif text and unicodedata.category(text[-1]) == "Sc":
         symbol, text = text[-1], text[:-1].rstrip()
     if symbol and unit:
-        currency = unit.partition("/")[0].strip()
+        currency = currency.strip()
         if currency != symbol and _CURRENCY_SYMBOLS.get(currency) != symbol:
             raise ValueError(
                 "Check the currency symbol and unit. Currency conversion is not supported."
@@ -116,24 +174,17 @@ def _normalise_number(text: str, unit: str | None, fmt: str) -> str:
     if not parts:
         raise ValueError(_INVALID_NUMBER)
     body, exponent = parts.groups()
-    if fmt == "auto":
-        if "." in body and "," in body:
-            decimal = "." if body.rfind(".") > body.rfind(",") else ","
-        else:
-            sep = "," if "," in body else "."
-            if body.count(sep) == 1:
-                whole, fraction = body.split(sep)
-                if len(fraction) == 3 and re.fullmatch(r"[1-9][0-9]{0,2}", whole):
-                    raise ValueError("Ambiguous number. Choose decimal point or decimal comma.")
-            decimal = sep if body.count(sep) <= 1 else ("." if sep == "," else ",")
-    else:
-        decimal = "." if fmt == "decimal_dot" else ","
+    if fmt == "auto" and re.fullmatch(r"[1-9]\d{0,2}[.,]\d{3}", body):
+        raise ValueError("Ambiguous number. Choose decimal point or decimal comma.")
+    decimal = "," if fmt == "decimal_comma" else "."
     grouping = "," if decimal == "." else "."
     whole, point, fraction = body.partition(decimal)
     if point and not fraction.isdigit():
         raise ValueError(_INVALID_NUMBER)
     if grouping in whole and " " in whole:
         raise ValueError(_INVALID_NUMBER)
+    if (currency in ("INR", "₹") or symbol == "₹") and _INDIAN_GROUP.fullmatch(whole):
+        whole = whole.replace(",", "")
     whole = whole.replace(grouping, " ")
     if " " in whole:
         if not _GROUP.fullmatch(whole):
@@ -164,40 +215,76 @@ def parse_number(value: Any, unit: str | None = None, fmt: str = "auto") -> int 
     return result
 
 
-def convert_value(value: Any, config: WebDataEntityConfig) -> Any:
+def switch_words(config: WebDataEntityConfig) -> tuple[set[str], set[str]]:
+    """Match whole labels only. Never turn unrecognised text into 'off'."""
+    on = _ON.union(word.strip().casefold() for word in config.on_words)
+    off = _OFF.union(word.strip().casefold() for word in config.off_words)
+    if on & off or "" in on or "" in off:
+        raise ValueError("Choose different, non-empty words for on and off.")
+    return on, off
+
+
+def _date(text: str, fmt: str) -> date:
+    if fmt == "iso":
+        return date.fromisoformat(text)
+    match = re.fullmatch(r"(\d{1,2})([/.-])(\d{1,2})\2(\d{4})", text)
+    if not match:
+        raise ValueError
+    a, _, b, year = match.groups()
+    day, month = (a, b) if fmt == "day_first" else (b, a)
+    return date(int(year), int(month), int(day))
+
+
+def _timestamp(text: str, fmt: str, zone: tzinfo | None) -> datetime:
+    if fmt != "auto" or re.fullmatch(r"-?(?:\d{10}|\d{13})(?:\.\d+)?", text):
+        if not re.fullmatch(r"-?\d{1,15}(?:\.\d+)?", text):
+            raise ValueError
+        millis = fmt == "unix_ms" or (fmt == "auto" and len(text.lstrip("-").split(".")[0]) == 13)
+        return datetime.fromtimestamp(float(text) / (1000 if millis else 1), UTC)
+    timestamp = datetime.fromisoformat(text)
+    if timestamp.tzinfo is not None:
+        return timestamp
+    if zone is None or not re.search(r"[Tt ]\d{2}", text):
+        raise ValueError
+    # A clock change can skip a local time or map it to two different instants.
+    local = timestamp.replace(tzinfo=zone)
+    if local.utcoffset() != local.replace(fold=1).utcoffset():
+        raise ValueError
+    return local
+
+
+def convert_value(value: Any, config: WebDataEntityConfig, zone: tzinfo | None = None) -> Any:
     """Return a HA native value or a user-facing, data-free extraction error."""
     kind = config.value_type
-    if kind == VALUE_JSON:
+    if value is None or kind == VALUE_JSON:
         return value
     if kind == VALUE_NUMBER or config.unit or config.state_class:
         # Legacy page selections and numeric strings were saved as text with a unit.
         return parse_number(value, config.unit, config.number_format)
     if kind in (VALUE_BOOLEAN, VALUE_BINARY):
         text = str(value).strip().casefold()
-        if text in {"1", "true", "yes", "on", "open", "active"}:
+        on, off = switch_words(config)
+        if text in on:
             active = True
-        elif text in {"0", "false", "no", "off", "closed", "inactive"}:
+        elif text in off:
             active = False
         else:
             raise ValueError("Expected an on/off, yes/no, open/closed, true/false or 1/0 value.")
         return active if kind == VALUE_BINARY else str(active).lower()
     if kind == VALUE_DATE:
         try:
-            return date.fromisoformat(str(value).strip())
-        except ValueError as err:
-            raise ValueError("Expected a date such as 2026-12-29.") from err
-    if kind == VALUE_TIMESTAMP:
-        try:
-            timestamp = datetime.fromisoformat(str(value).strip())
-            if timestamp.tzinfo is None:
-                raise ValueError
-            return timestamp
+            return _date(str(value).strip(), config.date_format)
         except ValueError as err:
             raise ValueError(
-                "Expected an ISO timestamp with a time zone, e.g. 2026-12-29T12:00:00Z."
+                "Expected a date in the selected order. Check the date format."
             ) from err
-    if value is None:
-        raise ValueError("The selected value is null.")
+    if kind == VALUE_TIMESTAMP:
+        try:
+            return _timestamp(str(value).strip(), config.time_format, zone)
+        except (ValueError, OverflowError, OSError) as err:
+            raise ValueError(
+                "Check the timestamp format. For clock changes, include a time zone offset."
+            ) from err
     if isinstance(value, (dict, list)):
         raise ValueError("Choose a single value or store structured data as an attribute.")
     return str(value)

@@ -1,4 +1,11 @@
-// Heuristics only. The HA backend checks the native class/unit/state-class combination.
+// The supported HA versions validate this shared set in the live test matrix.
+// Never suggest a type based on a name alone when its unit contradicts it.
+import units from "./units.json" with { type: "json" };
+
+export const normalizeUnit = (unit) => unit.trim().replaceAll("µ", "μ");
+const currency =
+  /^(?:(?:EUR|GBP|USD|CAD|AUD|NZD|HKD|SGD|MXN|TWD|JPY|CNY|INR|KRW|RUB|TRY|THB|UAH|ILS|VND|PHP|CHF|NOK|SEK|DKK|PLN|ZAR)|\p{Sc})(?:\/\S+)?$/u;
+export const isPrice = (unit) => currency.test(unit);
 export const classes = [
   ["temperature", "Temperature"],
   ["humidity", "Humidity"],
@@ -40,9 +47,33 @@ export const statistics = {
   total_increasing: "Total increasing",
 };
 
+// The backend verifies the full reading before saving. For a selected sample
+// make the likely format visible now, including a price with no punctuation.
+export function suggestedFormat(row) {
+  const sample = row.sample;
+  if (!sample || ["int", "float"].includes(sample.value_type)) return "auto";
+  const number = String(sample.preview)
+    .match(/[.,]?[0-9][0-9., ]*/)?.[0]
+    .trim();
+  if (!number) return "auto";
+  if (number.includes(".") && number.includes(","))
+    return number.lastIndexOf(".") > number.lastIndexOf(",") ? "decimal_dot" : "decimal_comma";
+  if (!/^[1-9]\d{0,2}[.,]\d{3}$/.test(number)) {
+    if (number.includes("."))
+      return number.indexOf(".") === number.lastIndexOf(".") ? "decimal_dot" : "decimal_comma";
+    if (number.includes(","))
+      return number.indexOf(",") === number.lastIndexOf(",") ? "decimal_comma" : "decimal_dot";
+  }
+  return /^(GBP|INR|£|₹)(\/|$)/.test(row.unit || "") || /£|₹|GBP|INR/.test(sample.preview)
+    ? "decimal_dot"
+    : "auto";
+}
+
 export function suggest(row) {
   const { path, name } = row;
-  const unit = (row.unit || "").trim();
+  const unit = normalizeUnit(row.unit || "");
+  if (isPrice(unit) || (!unit && /\b(price|tariff)\b/i.test(name)))
+    return { deviceClass: "", stateClass: "measurement" };
   const item = row.sample;
   const unitLower = unit.toLowerCase();
   const text = [item?.display_path || path || "", name || "", unit]
@@ -100,15 +131,13 @@ export function suggest(row) {
   else if (/\bpm10\b/.test(text)) deviceClass = "pm10";
   else if (/\bpm1\b/.test(text)) deviceClass = "pm1";
 
-  if (unit.trim() && (deviceClass === "humidity" || deviceClass === "battery") && unit.trim() !== "%")
-    deviceClass = "";
+  if (unit && deviceClass && !units[deviceClass].includes(unit)) deviceClass = "";
   const totalWords = /\b(total|cumulative|lifetime|meter|consumed|consumption)\b/.test(text);
   const netWords = /\b(net|balance)\b/.test(text);
   let stateClass = "";
-  if (["energy", "gas", "water"].includes(deviceClass) && totalWords) stateClass = "total_increasing";
-  else if (["energy", "gas", "water", "monetary"].includes(deviceClass) && netWords)
-    stateClass = "total";
-  else if (deviceClass && !["energy", "gas", "water", "monetary", "precipitation"].includes(deviceClass))
+  if (["energy", "volume"].includes(deviceClass) && totalWords) stateClass = "total_increasing";
+  else if (["energy", "volume"].includes(deviceClass) && netWords) stateClass = "total";
+  else if (deviceClass && !["energy", "volume", "precipitation"].includes(deviceClass))
     stateClass = "measurement";
 
   return { deviceClass, stateClass };
@@ -120,6 +149,6 @@ export function resolved(row) {
   const choice = (key, auto) =>
     row[key] === "none" ? undefined : !row[key] || row[key] === "auto" ? auto : row[key];
   const device = choice("device_class", row.unit?.trim() ? hint.deviceClass : "");
-  const state = choice("state_class", device && device === hint.deviceClass ? hint.stateClass : "");
+  const state = choice("state_class", (device || "") === hint.deviceClass ? hint.stateClass : "");
   return { ...(device ? { device_class: device } : {}), ...(state ? { state_class: state } : {}) };
 }

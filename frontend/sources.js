@@ -12,7 +12,10 @@ function health(p, s) {
   const expires = s.max_stale_minutes && lastTime ? lastTime + s.max_stale_minutes * 60000 : null;
   const expired = expires && expires <= Date.now();
   const valid = values.some((v) => !["unknown", "unavailable"].includes(v.state));
-  const retained = s.failure_mode === "keep_last" && !expired && (values.length ? valid : Boolean(last));
+  const retained =
+    ["keep_last", "keep_last_reading"].includes(s.failure_mode) &&
+    !expired &&
+    (values.length ? valid : Boolean(last));
   let tone = "available",
     label = "Working";
   if (s.state !== "loaded") {
@@ -27,10 +30,7 @@ function health(p, s) {
       "Needs attention · " +
       s.extraction_error_count +
       (s.extraction_error_count === 1 ? " reading" : " readings");
-  } else if (
-    s.sensors?.length > values.length ||
-    values.some((v) => ["unknown", "unavailable"].includes(v.state))
-  ) {
+  } else if (s.sensors?.length > values.length || values.some((v) => v.state === "unavailable")) {
     tone = "degraded";
     label = "Check readings";
   }
@@ -46,6 +46,7 @@ function moreInfo(p, entityId) {
 function reading(p, sensor) {
   const value = p.hass.states?.[sensor.entity_id];
   const unit = value?.attributes?.unit_of_measurement;
+  const kept = value?.attributes?.last_successful_update;
   const formatted = value
     ? p.hass.formatEntityState?.(value) ||
       value.state + (unit && !["unknown", "unavailable"].includes(value.state) ? " " + unit : "")
@@ -57,6 +58,8 @@ function reading(p, sensor) {
     @click=${() => moreInfo(p, sensor.entity_id)}
   >
     <span>${sensor.name} ↗</span><strong>${formatted}</strong>
+    ${kept ? html`<small title=${kept}>Last good reading · ${timeLabel(kept)}</small>` : nothing}
+    ${value?.state === "unknown" ? html`<small>Waiting for a reading</small>` : nothing}
   </button>`;
 }
 
@@ -115,7 +118,11 @@ function sourceCard(p, s) {
                 h.retained
                   ? "Last known values are being retained." +
                     (h.expires
-                      ? " They remain valid until " + new Date(h.expires).toLocaleString() + "."
+                      ? s.failure_mode === "keep_last_reading"
+                        ? " Each reading expires " +
+                          s.max_stale_minutes +
+                          " min after its last good update."
+                        : " They remain valid until " + new Date(h.expires).toLocaleString() + "."
                       : "")
                   : (h.expired ? "The retained-value age limit has been reached. " : "") +
                     "The sensors are unavailable until the source recovers."
@@ -142,7 +149,7 @@ function sourceCard(p, s) {
                 html`<div class="head">
                   <div>
                     <strong>${issue.name}</strong>
-                    <p>${advice(issue.error)}</p>
+                    <p>${advice(issue.error, issue.code)}</p>
                     <details>
                       <summary>Technical details</summary>
                       <p>${issue.error}</p>
@@ -165,6 +172,7 @@ function sourceCard(p, s) {
         ${refresh ? "Refreshing…" : s.source_available ? "Refresh now" : "Try now"}
       </button>
       <button ?disabled=${busy} @click=${() => p.open(s, "edit")}>Edit</button>
+      <button ?disabled=${busy} @click=${() => p.open(s, "append")}>Add reading</button>
       <button
         class="more"
         aria-label="More actions"

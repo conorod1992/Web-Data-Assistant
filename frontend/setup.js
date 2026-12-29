@@ -22,6 +22,7 @@ export class Setup {
   go(step) {
     this.step = step;
     this.d.error = this.d.saveError = "";
+    this.d.saveCode = "";
     this.p.requestUpdate();
     this.p.top();
   }

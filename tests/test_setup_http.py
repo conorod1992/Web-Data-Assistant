@@ -76,7 +76,9 @@ async def test_full_document_retries_and_posts_headers(hass, submit):
             (500, "cannot_connect"),
         ]:
             fetch.side_effect = WebDataConnectionError("private", status=status)
-            await submit("connection", data, errors={"base": error})
+            retry = await submit("connection", data, errors={"base": error})
+            shown = {f["name"]: f["description"]["suggested_value"] for f in retry["data_schema"]}
+            assert shown == {**data, "verify_ssl": True}
         fetch.side_effect = WebDataResponseError("invalid JSON")
         await submit("connection", data, errors={"base": "cannot_connect"})
         fetch.side_effect = None
@@ -98,6 +100,24 @@ async def test_full_document_retries_and_posts_headers(hass, submit):
     assert "max_stale_minutes" not in entry.data
     assert "connection_options" not in entry.data
     assert entry.data["payload"] == '{"q":1}'
+
+
+async def test_choose_format_once_for_prices_and_keep_readings(hass, submit):
+    await submit("source", {"source_name": "Store"})
+    with patch(FETCH, return_value=FetchResponse(200, "text/html", "<p>£1,049</p>")):
+        await submit("scrape_search", {"url": URL})
+        step = await submit("scrape_value", {"search_text": "£1,049"})
+        fmt = next(f for f in step["data_schema"] if f["name"] == "number_format")
+        assert fmt["default"] == "decimal_dot"
+        await submit(
+            "behaviour", {"sensor_name": "Price", "unit": "GBP", "number_format": "decimal_dot"}
+        )
+        await submit("create_entry", {"failure_mode": "keep_last_reading", "max_stale_minutes": 15})
+        await hass.async_block_till_done()
+    (entry,) = hass.config_entries.async_entries(DOMAIN)
+    assert entry.data["entities"][0]["number_format"] == "decimal_dot"
+    assert entry.data["entities"][0]["state_class"] == "measurement"
+    assert entry.data["max_stale_minutes"] == 15
 
 
 async def test_scrape_retry_disambiguation_and_duplicate(hass, submit):
@@ -129,7 +149,7 @@ async def test_connection_retry_does_not_replay_removed_headers_or_body(submit):
         await submit("connection", {"url": URL, "connection_options": True})
         fetch.assert_not_called()
         fetch.side_effect = WebDataConnectionError("private", status=401)
-        await submit(
+        retry = await submit(
             "connection",
             {
                 "url": URL,
@@ -140,6 +160,9 @@ async def test_connection_retry_does_not_replay_removed_headers_or_body(submit):
             },
             errors={"base": "unauthorized"},
         )
+        shown = {f["name"]: f["description"]["suggested_value"] for f in retry["data_schema"]}
+        assert shown["headers"] == '{"Authorization":"old"}'
+        assert shown["payload"] == "old body" and shown["verify_ssl"] is False
         fetch.side_effect = None
         fetch.return_value = FetchResponse(200, "application/json", "1", 1)
         await submit("json_mode", {"url": URL + "/fixed"})

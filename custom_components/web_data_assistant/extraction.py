@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Iterator
+from datetime import tzinfo
 from math import fsum
 from typing import Any
 
@@ -20,11 +21,14 @@ from .models import (
     WebDataEntityConfig,
 )
 from .selector_candidates import SelectorGenerator
-from .values import attribute_names, convert_value, parse_number
+from .values import attribute_names, convert_value, number_format, parse_number
 
 _TEXT_BREAKS = {
     "br",
     "div",
+    "dl",
+    "dt",
+    "dd",
     "p",
     "li",
     "section",
@@ -45,7 +49,7 @@ _NON_VISIBLE_TEXT_TAGS = {"head", "script", "style", "template", "noscript"}
 
 def _preview(value: Any, limit: int = MAX_PREVIEW_LENGTH) -> str:
     """Return a compact human-readable value preview."""
-    text = str(value).replace("\n", " ").strip()
+    text = "Unknown" if value is None else str(value).replace("\n", " ").strip()
     text = " ".join(text.split())
     return text if len(text) <= limit else f"{text[: limit - 1]}…"
 
@@ -144,9 +148,16 @@ def _normalise_text(value: str) -> str:
 
 
 def _joined_text(chunks: list[str]) -> str:
-    """Normalise pasted whitespace and decimals separated by presentation markup."""
-    text = _normalise_text("".join(chunks))
-    return re.sub(r"(?<=\d) (?=[.,]\d)|(?<=\d[.,]) (?=\d)", "", text)
+    """Join inline fragments without deleting spaces present in the document."""
+    return _normalise_text("".join(chunks))
+
+
+_UNIT_SPACE = re.compile(r"(?<=\d) (?=[°%μµa-z])|(?<=[£€$₹]) (?=\d)")
+
+
+def _search_text(text: str) -> str:
+    """Relax spacing at unit boundaries for lookup only, never for stored values."""
+    return _UNIT_SPACE.sub("", _normalise_text(text).casefold())
 
 
 def _visible_text(tag: Tag) -> str:
@@ -171,7 +182,7 @@ def _visible_text(tag: Tag) -> str:
 
 def _smallest_text_matches(soup: BeautifulSoup, search_text: str) -> list[Tag]:
     """Visit each subtree once, skipping hidden branches and matching ancestors."""
-    needle = _normalise_text(search_text).casefold()
+    needle = _search_text(search_text)
     matches: list[Tag] = []
     # Each frame contains visible text chunks and a flag for a matched child.
     stack = [(soup, iter(soup.children), [], False)]
@@ -186,9 +197,9 @@ def _smallest_text_matches(soup: BeautifulSoup, search_text: str) -> list[Tag]:
             if not stack:
                 break
             if not matched and chunks:
-                spaced = _normalise_text(" ".join(chunks)).casefold()
+                spaced = _search_text(" ".join(chunks))
                 if needle in spaced or (
-                    len(chunks) > 1 and needle in _joined_text(chunks).casefold()
+                    len(chunks) > 1 and needle in _search_text("".join(chunks))
                 ):
                     matches.append(tag)
                     matched = True
@@ -327,8 +338,16 @@ def extract_html_value(
     return extract_html_value_from_soup(soup, selector, index, attribute)
 
 
-def _reduce(items: list[Any], entity: WebDataEntityConfig) -> Any:
-    """Apply the same list operations to JSON arrays or matching HTML elements."""
+_CALCULATIONS = {
+    "min": min,
+    "max": max,
+    "sum": fsum,
+    "average": lambda numbers: fsum(numbers) / len(numbers),
+}
+
+
+def _select(items: list[Any], entity: WebDataEntityConfig) -> Any:
+    """Resolve the selected item or operands separately from type conversion."""
     if entity.filter_path is not None:
         filtered = []
         for item in items:
@@ -352,31 +371,56 @@ def _reduce(items: list[Any], entity: WebDataEntityConfig) -> Any:
     path = entity.item_path or ""
     if op in ("first", "last", "unique"):
         return resolve_json_pointer(items[-1 if op == "last" else 0], path)
-    numbers = [
-        parse_number(resolve_json_pointer(item, path), entity.unit, entity.number_format)
-        for item in items
-    ]
-    if op == "min":
-        return min(numbers)
-    if op == "max":
-        return max(numbers)
-    if op == "sum":
-        return fsum(numbers)
-    if op == "average":
-        return fsum(numbers) / len(numbers)
-    raise ValueError("Unknown list operation.")
+    if op not in _CALCULATIONS:
+        raise ValueError("Unknown list operation.")
+    return [resolve_json_pointer(item, path) for item in items]
+
+
+def _calculate(items: list[Any], entity: WebDataEntityConfig) -> tuple[Any, str]:
+    """Use a consistent format and never turn incomplete data into a partial total."""
+    if None in items:
+        return None, "auto"
+    fmt = entity.number_format
+    if fmt == "auto":
+        hints = {number_format(item, entity.unit) for item in items} - {"auto"}
+        if len(hints) == 1:
+            fmt = hints.pop()
+    numbers = [parse_number(item, entity.unit, fmt) for item in items]
+    return _CALCULATIONS[entity.operation](numbers), fmt
 
 
 def _json_value(data: Any, entity: WebDataEntityConfig, path: str) -> Any:
     value = resolve_json_pointer(data, path)
-    if entity.operation:
+    if entity.operation and value is not None:
         if not isinstance(value, list):
             raise ValueError("The selected JSON value must be an array.")
-        value = _reduce(value, entity)
-    return convert_value(value, entity)
+        value = _select(value, entity)
+    return value
 
 
-def extract_json_entities(data: Any, entities: list[WebDataEntityConfig]) -> ExtractionResult:
+def _store(
+    result: ExtractionResult, entity: WebDataEntityConfig, raw: Any, zone: tzinfo | None
+) -> None:
+    """Keep extraction errors separate from conversion failures in the editor."""
+    fmt = None
+    try:
+        if raw is not None and entity.operation in _CALCULATIONS:
+            raw, fmt = _calculate(raw, entity)
+        value = convert_value(raw, entity, zone)
+    except ValueError as err:
+        result.extraction_errors[entity.key] = str(err)
+        result.error_codes[entity.key] = "number" if entity.unit else entity.value_type
+        return
+    result.values[entity.key] = value
+    if entity.number_format == "auto" and type(value) in (float, int):
+        fmt = fmt or number_format(raw, entity.unit)
+        if fmt != "auto":
+            result.number_formats[entity.key] = fmt
+
+
+def extract_json_entities(
+    data: Any, entities: list[WebDataEntityConfig], zone: tzinfo | None = None
+) -> ExtractionResult:
     """Isolate required state failures and omit absent optional attributes."""
     result = ExtractionResult()
     for entity in entities:
@@ -392,10 +436,11 @@ def extract_json_entities(data: Any, entities: list[WebDataEntityConfig]) -> Ext
                 except KeyError:
                     if name not in entity.optional_attributes:
                         raise
-            if attributes:
+            _store(result, entity, value, zone)
+            if attributes and entity.key in result.values:
                 result.attributes[entity.key] = attributes
-            result.values[entity.key] = value
         except (KeyError, TypeError, ValueError, OverflowError, RecursionError) as err:
+            result.error_codes[entity.key] = "missing_reading"
             result.extraction_errors[entity.key] = (
                 str(err.args[0]) if isinstance(err, KeyError) else str(err)
             )
@@ -413,7 +458,7 @@ def _page_value(soup: BeautifulSoup, entity: WebDataEntityConfig) -> Any:
         if entity.operation in ("first", "last") and matches:
             matches = [matches[-1 if entity.operation == "last" else 0]]
         values = [_html_tag_value(tag, entity.attribute) for tag in matches]
-        return convert_value(_reduce(values, entity), entity)
+        return _select(values, entity)
 
     selected, _ = _selected_html_tag(
         soup, entity.selector, entity.index, entity.expected_match_count
@@ -424,20 +469,22 @@ def _page_value(soup: BeautifulSoup, entity: WebDataEntityConfig) -> Any:
         except (ValueError, RecursionError) as err:
             raise ValueError("This element does not contain valid JSON.") from err
         return _json_value(data, entity, entity.embedded_path)
-    return convert_value(_html_tag_value(selected, entity.attribute), entity)
+    return _html_tag_value(selected, entity.attribute)
 
 
 def extract_html_entities(
     html: str,
     entities: list[WebDataEntityConfig],
+    zone: tzinfo | None = None,
 ) -> ExtractionResult:
     """Parse HTML once and extract all configured values from the document."""
     soup = BeautifulSoup(html, "html.parser")
     result = ExtractionResult()
     for entity in entities:
         try:
-            result.values[entity.key] = _page_value(soup, entity)
+            _store(result, entity, _page_value(soup, entity), zone)
         except (KeyError, TypeError, ValueError, OverflowError, RecursionError) as err:
+            result.error_codes[entity.key] = "missing_reading"
             result.extraction_errors[entity.key] = (
                 str(err.args[0]) if isinstance(err, KeyError) else str(err)
             )

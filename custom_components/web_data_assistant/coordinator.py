@@ -15,6 +15,7 @@ from homeassistant.util import dt as dt_util
 from .client import WebDataClient, WebDataError, dated_url
 from .const import (
     CONF_ENTITIES,
+    CONF_FAILURE_MODE,
     CONF_HEADERS,
     CONF_METHOD,
     CONF_PAYLOAD,
@@ -24,6 +25,7 @@ from .const import (
     CONF_VERIFY_SSL,
     DEFAULT_SCAN_INTERVAL_MINUTES,
     DOMAIN,
+    FAILURE_KEEP_READING,
     METHOD_GET,
     SOURCE_JSON,
 )
@@ -45,6 +47,9 @@ class WebDataCoordinator(DataUpdateCoordinator[ExtractionResult]):
         self.last_checked: datetime | None = None
         self.last_source_error: str | None = None
         self._failures = 0
+        self._previous_errors: set[str] = set()
+        self._formats: dict[str, str] = {}
+        self.retained_since: dict[str, datetime] = {}
         self._issues: set[str] = set()
         self._last_url: str | None = None
         entry.async_on_unload(self._clear_issues)
@@ -98,6 +103,26 @@ class WebDataCoordinator(DataUpdateCoordinator[ExtractionResult]):
             ir.async_delete_issue(self.hass, DOMAIN, issue_id)
             self._issues.discard(key)
 
+    def _checked(self, result: ExtractionResult) -> ExtractionResult:
+        """A 304 confirms the same readings, including any persisting failures."""
+        broken = set(result.extraction_errors)
+        self._set_issue("extraction_failed", bool(self._previous_errors & broken))
+        self._previous_errors = broken
+        self._formats.update(result.number_formats)
+        # A successful request must not restart the age limit of a broken sibling.
+        self.retained_since = {k: t for k, t in self.retained_since.items() if k in broken}
+        mode = self.entry.options.get(CONF_FAILURE_MODE, self.entry.data.get(CONF_FAILURE_MODE))
+        if mode == FAILURE_KEEP_READING and self.data is not None and result is not self.data:
+            for key in broken:
+                if self.data.values.get(key) is not None:
+                    self.retained_since.setdefault(key, self.last_successful_update)
+                    result.values[key] = self.data.values[key]
+                    if key in self.data.attributes:
+                        result.attributes[key] = self.data.attributes[key]
+        self.last_successful_update = dt_util.utcnow()
+        self.last_source_error = None
+        return result
+
     async def _async_update_data(self) -> ExtractionResult:
         """Fetch and extract all configured values."""
         self.last_checked = dt_util.utcnow()
@@ -139,9 +164,7 @@ class WebDataCoordinator(DataUpdateCoordinator[ExtractionResult]):
                 raise UpdateFailed(self.last_source_error)
             self._etag = response.etag or self._etag
             self._last_modified = response.last_modified or self._last_modified
-            self.last_successful_update = dt_util.utcnow()
-            self.last_source_error = None
-            return self.data
+            return self._checked(self.data)
 
         if conditional_get:
             self._etag = response.etag
@@ -151,19 +174,16 @@ class WebDataCoordinator(DataUpdateCoordinator[ExtractionResult]):
             self._last_modified = None
 
         entity_configs = self.entity_configs
-        if source_type == SOURCE_JSON:
-            result = await self.hass.async_add_executor_job(
-                extract_json_entities, response.json_data, entity_configs
-            )
-        else:
-            result = await self.hass.async_add_executor_job(
-                extract_html_entities, response.text, entity_configs
-            )
-
-        self._set_issue("extraction_failed", bool(result.extraction_errors))
-        self.last_successful_update = dt_util.utcnow()
-        self.last_source_error = None
-        return result
+        for config in entity_configs:
+            config.number_format = self._formats.get(config.key, config.number_format)
+        is_json = source_type == SOURCE_JSON
+        result = await self.hass.async_add_executor_job(
+            extract_json_entities if is_json else extract_html_entities,
+            response.json_data if is_json else response.text,
+            entity_configs,
+            dt_util.DEFAULT_TIME_ZONE,
+        )
+        return self._checked(result)
 
     def value_for(self, key: str) -> Any | None:
         """Return the most recent successfully extracted value for an entity."""

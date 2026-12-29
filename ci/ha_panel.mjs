@@ -17,6 +17,52 @@ async function removeCreatedSource(card) {
   await expect(root.locator(".source-card")).toHaveCount(1);
 }
 
+async function checkDraftRecovery() {
+  const original = page.url();
+  await page.evaluate(() => {
+    // Exercise HA's own hidden-tab suspension and disconnection handlers.
+    // Run just the five-minute timers early, leaving network timeouts alone.
+    const timer = window.setTimeout;
+    const callbacks = [];
+    Object.defineProperty(document, "hidden", { configurable: true, value: true });
+    try {
+      window.setTimeout = (fn, delay, ...args) => {
+        if (delay === 300000) return -callbacks.push(() => fn(...args));
+        return timer(fn, delay, ...args);
+      };
+      document.dispatchEvent(new Event("visibilitychange"));
+    } finally {
+      window.setTimeout = timer;
+    }
+    for (const run of callbacks) run();
+  });
+  await expect(root).toHaveCount(0);
+  await page.evaluate(() => {
+    delete document.hidden;
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await button("Continue setup").click();
+  await expect
+    .poll(() => root.evaluate((el) => el.hass.connection.connected), { timeout: 15000 })
+    .toBe(true);
+  await expect(field("Website address")).toHaveValue(new URL("/page", url).href);
+  await expect(field("Value on the page")).toHaveValue("£12.99");
+  await page.evaluate(() => {
+    const target = location.href;
+    const state = history.state;
+    history.replaceState(null, "", "/lovelace/0");
+    history.pushState(state, "", target);
+  });
+  const prompt = page.waitForEvent("dialog");
+  await page.evaluate(() => history.back());
+  const dialog = await prompt;
+  await dialog.dismiss();
+  expect(dialog.message()).toMatch(/Discard/);
+  await expect(page).toHaveURL(original);
+  await expect(field("Value on the page")).toHaveValue("£12.99");
+  console.log("Hidden-tab suspension, draft recovery and browser Back passed");
+}
+
 async function guidedSetup() {
   await page.setViewportSize({ width: 390, height: 844 });
   await button("Add a web sensor").click();
@@ -24,6 +70,7 @@ async function guidedSetup() {
   await root.getByRole("button", { name: /On a website/ }).click();
   await field("Website address").pressSequentially(new URL("/page", url).href);
   await field("Value on the page").pressSequentially("£12.99");
+  await checkDraftRecovery();
   await root.getByText("Connection options", { exact: true }).click();
   await root.getByText("Paste cURL or use today’s date").click();
   await expect(button("Find this value")).toBeInViewport({ ratio: 1 });
@@ -41,7 +88,12 @@ async function guidedSetup() {
   await screenshot("guide-review");
   await button("Create sensor").click();
   await expect(button("View sensor · Price")).toBeVisible();
-  await button("Add another reading").click();
+  await button("Done").click();
+  await root
+    .locator(".source-card")
+    .filter({ hasText: "12.99" })
+    .getByRole("button", { name: "Add reading", exact: true })
+    .click();
   await expect(field("Website address")).toHaveCount(0);
   await field("Value on the page").fill("In stock");
   await button("Find this value").click();
@@ -98,6 +150,26 @@ async function guidedSetup() {
   console.log("Guided website, shared connection and reordered list checks passed");
 }
 
+async function checkExistingSource() {
+  const station = root.locator(".source-card").filter({ hasText: "Local weather" });
+  await expect(station).toContainText("Waiting for a reading");
+  await expect(station).toContainText("Working");
+  await station.getByRole("button", { name: "Edit", exact: true }).click();
+  await expect(field("Source name")).toHaveValue("Local weather");
+  await button("Save changes").click();
+  await station.getByRole("button", { name: "Add reading", exact: true }).click();
+  await button("Show readings").click();
+  await root.getByRole("checkbox", { name: /Energy price/i }).check();
+  await button("Continue").click();
+  await expect(field("Unit (optional)")).toHaveValue("EUR/kWh");
+  await button("Check readings").click();
+  await button("Add to source").click();
+  await expect(station).toContainText("0.25");
+  await expect(station).toContainText("Waiting for a reading");
+  await button("Done").click();
+  console.log("HA rename, editing with a null reading and price history settings passed");
+}
+
 try {
   await open("/web-data-assistant");
   await expect(root.locator(".source-card")).toHaveCount(1, { timeout: 15000 });
@@ -149,7 +221,7 @@ try {
   await updated.getByRole("button", { name: "Delete", exact: true }).click();
   await button("Delete source").click();
   await expect(root.locator(".source-card")).toHaveCount(1);
-  await expect(root.locator(".source-card")).toContainText("Station");
+  await expect(root.locator(".source-card")).toContainText("Local weather");
   await page.setViewportSize({ width: 1370, height: 900 });
   await button("Add a web sensor").click();
   await button("Full editor").click();
@@ -174,6 +246,7 @@ try {
   await button("Delete source").click();
   await expect(root.locator(".source-card")).toHaveCount(1);
   await guidedSetup();
+  await checkExistingSource();
   expect(errors).toEqual([]);
   console.log("Live Chromium JSON, offline editing and web page checks passed");
 } catch (error) {

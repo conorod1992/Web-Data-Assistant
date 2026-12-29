@@ -1,6 +1,7 @@
 // Friendly labels and suggestions for new readings only. Keep the original
 // pointers, values and user overrides intact. HA remains the conversion authority.
 import { part } from "./draft.js";
+import { isPrice, normalizeUnit, suggestedFormat } from "./metadata.js";
 
 export function words(name) {
   return name
@@ -18,6 +19,11 @@ export function readingLabel(path) {
   return { title, location };
 }
 
+const priceSymbols = new Map([
+  ["£", "GBP"],
+  ["€", "EUR"],
+  ["₹", "INR"],
+]);
 const quantities = new Map([
   ["°C", "Temperature"],
   ["°F", "Temperature"],
@@ -34,6 +40,7 @@ const quantities = new Map([
   ["hPa", "Pressure"],
   ["mm", "Rainfall"],
   ["kg", "Weight"],
+  ["μg/m³", "Concentration"],
   ["GBP", "Price"],
   ["EUR", "Price"],
   ["USD", "Price"],
@@ -43,17 +50,26 @@ const quantities = new Map([
 export function infer(sample) {
   const text = sample.preview.trim();
   if (["int", "float"].includes(sample.value_type)) return { value_type: "number" };
+  if (/^(open|closed) now$/i.test(text))
+    return { value_type: "binary", label: "Status", on_words: ["Open now"], off_words: ["Closed now"] };
   if (/^(on|off|open|closed|true|false|yes|no|active|inactive)$/i.test(text))
     return { value_type: "binary", label: "Status" };
   if (/^\d{4}-\d\d-\d\d$/.test(text)) return { value_type: "date", label: "Date" };
-  if (/^\d{4}-\d\d-\d\dT\d\d:\d\d.*(Z|[+-]\d\d:\d\d)$/.test(text))
+  if (/^\d{4}-\d\d-\d\d[T ]\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:\d\d)?$/.test(text))
     return { value_type: "timestamp", label: "Time" };
   // No guesses about currency zones, Celsius vs Fahrenheit or ambiguous separators.
-  const amount = /^([£€$])?\s*[−+-]?(\d[\d.,\s]*\d|\d)\s*(\S*)$/.exec(text);
-  if (!amount || /^0\d/.test(amount[2])) return { value_type: "text" };
-  const [, prefix, , suffix] = amount;
-  const unit = { "£": "GBP", "€": "EUR", $: "$" }[prefix || suffix] || suffix;
-  if ((prefix && suffix) || (unit && !quantities.has(unit))) return { value_type: "text" };
+  const amount = /^([−+-])?\s*(\p{Sc}|[A-Z]{3})?\s*([−+-])?(\d[\d.,\s]*\d|[.,]?\d+)\s*(\S*)$/u.exec(
+    text,
+  );
+  if (!amount || (amount[1] && amount[3]) || /^0\d/.test(amount[4])) return { value_type: "text" };
+  const [, , prefix, , , suffix] = amount;
+  if (prefix && (!isPrice(prefix) || (suffix && !suffix.startsWith("/")))) return { value_type: "text" };
+  const rawUnit = prefix || suffix;
+  const currency = priceSymbols.get(rawUnit) || rawUnit;
+  // A degree sign alone doesn't establish Celsius or Fahrenheit.
+  if (suffix === "°") return { value_type: "number", label: "Temperature", unit: "" };
+  const unit = normalizeUnit(currency + (prefix ? suffix : ""));
+  if (unit && !quantities.has(unit) && !isPrice(unit)) return { value_type: "text" };
   if (
     !unit &&
     (/^[+-]?\d{9,}$/.test(text) ||
@@ -62,12 +78,13 @@ export function infer(sample) {
       ))
   )
     return { value_type: "text" };
-  return { value_type: "number", unit, label: quantities.get(unit) };
+  return { value_type: "number", unit, label: isPrice(unit) ? "Price" : quantities.get(unit) };
 }
 
 export function suggestReading(row) {
   const { label, ...defaults } = infer(row.sample);
   Object.assign(row, defaults);
+  if (row.value_type === "number") row.number_format = suggestedFormat(row);
   if (!row.name) row.name = label || "Reading";
 }
 
@@ -104,7 +121,34 @@ export function listChoices(result) {
 }
 const rank = (name) => (/^\/(name|city|location|title|station)$/i.test(name) ? 0 : 1);
 
-export function advice(reason) {
+const remedies = new Map([
+  ["source_changed", "This source changed. Reopen it from Sources before saving your changes."],
+  ["missing_reading", "The site may have changed. Find the reading again or choose a different one."],
+  [
+    "invalid_unit",
+    "The unit doesn’t match the reading type. Check the unit or change the type in Reading options.",
+  ],
+  [
+    "number",
+    "We couldn’t read this number. Check the unit and choose the right number format in Reading options.",
+  ],
+  ["date", "Check the date order in Reading options or keep the original text."],
+  [
+    "timestamp",
+    "Check the time format in Reading options. Include a time zone offset when the clocks change.",
+  ],
+  ["binary", "Check the words for on and off in Reading options, or keep the original text."],
+  ["settings", "Check this reading’s settings. Open the details to see what needs changing."],
+  ["text", "Choose a single reading or group the data in the full editor."],
+]);
+export function advice(reason, code) {
+  if (code === "boolean") code = "binary";
+  if (remedies.has(code)) return remedies.get(code);
+  if (/is null/i.test(reason))
+    return "This reading is empty. Home Assistant will check again on the next update.";
+  if (/valid unit|unit .*device class/i.test(reason)) return remedies.get("invalid_unit");
+  if (/(object key|array item|attribute).*not found/i.test(reason))
+    return remedies.get("missing_reading");
   if (/\b401\b|unauthorized/i.test(reason))
     return "The service didn’t accept your sign-in details. Check your access key and any sign-in requirements.";
   if (/\b403\b|forbidden/i.test(reason))
@@ -115,15 +159,11 @@ export function advice(reason) {
     return "The service is receiving too many requests. Wait before trying again, then increase the update interval.";
   if (/\b5\d\d\b|timed? out|timeout/i.test(reason))
     return "The website is taking too long to respond or is temporarily unavailable. Wait a moment and try again.";
-  if (/number|decimal|currency/i.test(reason))
-    return "We couldn’t read this number. Check the unit and choose the right number format in Reading options.";
-  if (/time zone|timestamp/i.test(reason))
-    return "Choose a date and time that includes a time zone. You can also keep the original text.";
+  if (/number|decimal|currency/i.test(reason)) return remedies.get("number");
+  if (/time zone|timestamp/i.test(reason)) return remedies.get("timestamp");
   if (/expected a date/i.test(reason)) return "Use a date like 2026-12-29 or keep the original text.";
-  if (/on\/off/i.test(reason))
-    return "Choose a value that switches between two states, like open and closed, or keep it as text.";
-  if (/selector|match|path|missing/i.test(reason))
-    return "The site may have changed. Find the reading again or choose a different one.";
+  if (/on\/off/i.test(reason)) return remedies.get("binary");
+  if (/selector|match|path|missing/i.test(reason)) return remedies.get("missing_reading");
   if (/json/i.test(reason))
     return "This link may be a web page. Check the address or go back and choose a website.";
   return "Check the address and connection settings, then try again.";
@@ -140,7 +180,7 @@ export function timingError(form) {
   const valid = (n, max) => Number.isInteger(Number(n)) && +n >= 1 && +n <= max;
   if (!valid(form.scan_interval, 1440)) return "Choose a whole number of minutes from 1 to 1440.";
   if (
-    form.failure_mode === "keep_last" &&
+    form.failure_mode !== "unavailable" &&
     form.max_stale_minutes &&
     !valid(form.max_stale_minutes, 525600)
   )

@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, patch
 from homeassistant.config_entries import SOURCE_USER
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
+from homeassistant.loader import async_get_integration
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.web_data_assistant.const import (
@@ -81,8 +82,9 @@ async def test_panel_and_management_websocket_are_registered(
     assert panels["success"] is True
     assert PANEL_URL_PATH in panels["result"]
     panel_config = panels["result"][PANEL_URL_PATH]["config"]["_panel_custom"]
-    assert panel_config["module_url"] == (
-        f"/{DOMAIN}/frontend/web-data-assistant-panel-entry.js"
+    version = (await async_get_integration(hass, DOMAIN)).version
+    assert version and panel_config["module_url"] == (
+        f"/{DOMAIN}/frontend/web-data-assistant-panel.js?v={version}"
     )
     assert "js_url" not in panel_config
 
@@ -200,9 +202,7 @@ async def test_management_refresh_updates_sensor_and_hides_url_secrets(
         await client.send_json({"id": 1, "type": f"{DOMAIN}/list_sources"})
         list_message = await client.receive_json()
         assert list_message["success"] is True
-        assert list_message["result"]["sources"][0]["url"] == (
-            "https://example.test"
-        )
+        assert list_message["result"]["sources"][0]["url"] == ("https://example.test")
 
         fetch.return_value = _response(15.2)
         await client.send_json(

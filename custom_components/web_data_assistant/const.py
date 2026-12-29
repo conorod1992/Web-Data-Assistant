@@ -36,6 +36,8 @@ METHOD_POST = "POST"
 
 FAILURE_UNAVAILABLE = "unavailable"
 FAILURE_KEEP_LAST = "keep_last"
+FAILURE_KEEP_READING = "keep_last_reading"
+FAILURE_MODES = (FAILURE_UNAVAILABLE, FAILURE_KEEP_LAST, FAILURE_KEEP_READING)
 
 LONG_TEXT_TRUNCATE = "truncate"
 LONG_TEXT_ATTRIBUTE_ONLY = "attribute_only"
@@ -51,6 +53,8 @@ VALUE_DATE = "date"
 VALUE_TIMESTAMP = "timestamp"
 
 NUMBER_FORMATS = ("auto", "decimal_dot", "decimal_comma")
+DATE_FORMATS = ("iso", "day_first", "month_first")
+TIME_FORMATS = ("auto", "unix", "unix_ms")
 LIST_OPERATIONS = ("first", "last", "unique", "count", "min", "max", "sum", "average")
 NUMERIC_OPERATIONS = ("count", "min", "max", "sum", "average")
 BODY_FORMATS = ("auto", "json", "form", "text", "custom")

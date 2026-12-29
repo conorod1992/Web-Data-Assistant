@@ -16,6 +16,7 @@ from .const import (
     CONF_STATE_CLASS,
     CONF_UNIT,
     CONF_VALUE_TYPE,
+    VALUE_NUMBER,
     VALUE_TEXT,
 )
 
@@ -38,6 +39,10 @@ class WebDataEntityConfig:
     long_text_policy: str | None = None
     expected_match_count: int | None = None
     number_format: str = "auto"
+    on_words: list[str] = field(default_factory=list)
+    off_words: list[str] = field(default_factory=list)
+    date_format: str = "iso"
+    time_format: str = "auto"
     optional_attributes: list[str] = field(default_factory=list)
     operation: str | None = None
     filter_path: str | None = None
@@ -53,6 +58,11 @@ class WebDataEntityConfig:
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "WebDataEntityConfig":
         """Create an entity config from stored config-entry data."""
+        kind = data.get(CONF_VALUE_TYPE, VALUE_TEXT)
+        # Some old definitions carry only numeric metadata. Give the panel and
+        # runtime the same interpretation without rewriting the saved entry.
+        if kind == VALUE_TEXT and data.get(CONF_DEVICE_CLASS) == "temperature":
+            kind = VALUE_NUMBER
         return cls(
             key=str(data["key"]),
             name=str(data["name"]),
@@ -63,13 +73,17 @@ class WebDataEntityConfig:
             selector=data.get(CONF_SELECTOR),
             index=int(data.get(CONF_INDEX, 0)),
             attribute=data.get(CONF_ATTRIBUTE),
-            unit=data.get(CONF_UNIT),
+            unit=data[CONF_UNIT].replace("µ", "μ") if data.get(CONF_UNIT) else None,
             device_class=data.get(CONF_DEVICE_CLASS),
             state_class=data.get(CONF_STATE_CLASS),
-            value_type=data.get(CONF_VALUE_TYPE, VALUE_TEXT),
+            value_type=kind,
             long_text_policy=data.get(CONF_LONG_TEXT_POLICY),
             expected_match_count=data.get("expected_match_count"),
             number_format=data.get("number_format", "auto"),
+            on_words=list(data.get("on_words", [])),
+            off_words=list(data.get("off_words", [])),
+            date_format=data.get("date_format", "iso"),
+            time_format=data.get("time_format", "auto"),
             optional_attributes=list(data.get("optional_attributes", [])),
             operation=data.get("operation"),
             filter_path=data.get("filter_path"),
@@ -106,6 +120,14 @@ class WebDataEntityConfig:
             data["expected_match_count"] = self.expected_match_count
         if self.number_format != "auto":
             data["number_format"] = self.number_format
+        if self.on_words:
+            data["on_words"] = list(self.on_words)
+        if self.off_words:
+            data["off_words"] = list(self.off_words)
+        if self.date_format != "iso":
+            data["date_format"] = self.date_format
+        if self.time_format != "auto":
+            data["time_format"] = self.time_format
         if self.optional_attributes:
             data["optional_attributes"] = list(self.optional_attributes)
         for key in ("operation", "filter_path", "filter_value", "item_path", "embedded_path"):
@@ -134,6 +156,8 @@ class ExtractionResult:
     values: dict[str, Any] = field(default_factory=dict)
     attributes: dict[str, dict[str, Any]] = field(default_factory=dict)
     extraction_errors: dict[str, str] = field(default_factory=dict)
+    error_codes: dict[str, str] = field(default_factory=dict)
+    number_formats: dict[str, str] = field(default_factory=dict, compare=False)
 
 
 @dataclass(slots=True)

@@ -1,0 +1,335 @@
+"""Regression tests for transitions across many polls, requests and restarts."""
+
+from datetime import UTC, datetime, timedelta
+from unittest.mock import patch
+
+import pytest
+from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import issue_registry as ir
+from homeassistant.setup import async_setup_component
+from pytest_homeassistant_custom_component.common import (
+    MockConfigEntry,
+    async_fire_time_changed_exact,
+)
+
+from custom_components.web_data_assistant.client import WebDataConnectionError
+from custom_components.web_data_assistant.const import DOMAIN
+from custom_components.web_data_assistant.models import FetchResponse
+
+FETCH = "custom_components.web_data_assistant.client.WebDataClient.async_fetch"
+URL = "https://example.test/price"
+START = datetime(2026, 12, 1, 0, 0, tzinfo=UTC)
+A = {"key": "a", "name": "First", "path": "/a", "value_type": "number"}
+B = {"key": "b", "name": "Second", "path": "/b", "value_type": "number"}
+
+
+def response(**values):
+    return FetchResponse(200, "application/json", "{}", values)
+
+
+def definition(**changes):
+    return {
+        "source_name": "Store",
+        "source_type": "json",
+        "url": URL,
+        "entities": [A, B],
+        "scan_interval": 60,
+        **changes,
+    }
+
+
+async def setup(hass, **changes):
+    entry = MockConfigEntry(domain=DOMAIN, title="Store", data=definition(**changes))
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    return entry
+
+
+def state(hass, entry, key="a", platform="sensor"):
+    entity_id = er.async_get(hass).async_get_entity_id(platform, DOMAIN, f"{entry.entry_id}_{key}")
+    return hass.states.get(entity_id)
+
+
+def issue(hass, entry):
+    return ir.async_get(hass).async_get_issue(DOMAIN, f"{entry.entry_id}_extraction_failed")
+
+
+@pytest.fixture
+async def api(hass, hass_ws_client):
+    assert await async_setup_component(hass, DOMAIN, {})
+    client = await hass_ws_client(hass)
+    sequence = 0
+
+    async def send(action, *, failure=None, **data):
+        nonlocal sequence
+        sequence += 1
+        await client.send_json({"id": sequence, "type": f"{DOMAIN}/{action}", **data})
+        reply = await client.receive_json()
+        assert reply["id"] == sequence
+        if failure:
+            assert not reply["success"] and reply["error"]["code"] == failure, reply
+            return reply["error"]["message"]
+        assert reply["success"], reply
+        return reply["result"]
+
+    return send
+
+
+async def test_repairs_require_the_same_reading_to_break_twice(hass):
+    with patch(FETCH, return_value=response(a=1, b=2)) as fetch:
+        entry = await setup(hass)
+        for readings, broken in [
+            (response(a="N/A", b=3), False),
+            (response(a=2), False),
+            (response(a=3, b=None), False),
+            (response(a="N/A", b=5), False),
+            (FetchResponse(304, "", "", not_modified=True), True),
+            (response(a="N/A", b="N/A"), True),
+            (response(a=None, b=None), False),
+            (response(a=4), False),
+            (response(a=5), True),
+        ]:
+            fetch.return_value = readings
+            await entry.runtime_data.async_refresh()
+            assert bool(issue(hass, entry)) == broken
+        assert await hass.config_entries.async_unload(entry.entry_id)
+        assert not issue(hass, entry)
+
+
+@pytest.mark.parametrize("kind", ["number", "binary"])
+async def test_null_unknown_then_edit_append_and_recover(hass, api, kind):
+    row = {**A, "value_type": kind}
+    platform = "binary_sensor" if kind == "binary" else "sensor"
+    with patch(FETCH, return_value=response(a=1, b=2)) as fetch:
+        entry = await setup(hass, entities=[row], failure_mode="keep_last_reading")
+        fetch.return_value = response(a=None, b=0)
+        for _ in range(2):
+            await entry.runtime_data.async_refresh()
+            assert not issue(hass, entry)
+            assert state(hass, entry, "a", platform).state == "unknown"
+        assert (await api("preview_value", entity=row, value=None))["preview"] == "Unknown"
+        assert (await api("preview_json", url=URL))["values"][0]["preview"] == "Unknown"
+        tested = await api(
+            "test_source", entry_id=entry.entry_id, source_type="json", entities=[row, B], url=URL
+        )
+        assert tested == {"values": {"a": "Unknown", "b": "0"}, "errors": {}, "empty_keys": ["a"]}
+        await api("update_source", entry_id=entry.entry_id, **definition(entities=[row, B]))
+        assert state(hass, entry, "b").state == "0"
+        assert state(hass, entry, "a", platform).state == "unknown"
+        fetch.return_value = response(a=0, b=2)
+        await entry.runtime_data.async_refresh()
+        assert state(hass, entry, "a", platform).state == ("off" if kind == "binary" else "0")
+
+
+async def test_retention_uses_per_reading_age_and_restores_attributes(hass, freezer):
+    freezer.move_to(START)
+    with patch(FETCH, return_value=response(a=0, b=20, town="Dublin")) as fetch:
+        entry = await setup(
+            hass,
+            failure_mode="keep_last_reading",
+            max_stale_minutes=5,
+            entities=[{**A, "attributes": {"city": "/town"}}, B],
+        )
+        coord = entry.runtime_data
+        for minutes in (1, 2, 3):
+            freezer.move_to(START + timedelta(minutes=minutes))
+            fetch.return_value = response(a="N/A", b=20 + minutes, town="Cork")
+            await coord.async_refresh()
+            first = state(hass, entry)
+            assert first.state == "0"
+            assert first.attributes["city"] == "Dublin"
+            assert first.attributes["last_successful_update"] == START.isoformat()
+            assert "earlier reading" in first.attributes["extraction_error"]
+            assert state(hass, entry, "b").state == str(20 + minutes)
+        # Reusing a cached response must not extend the age of a broken value.
+        fetch.return_value = FetchResponse(304, "", "", not_modified=True)
+        await coord.async_refresh()
+        assert issue(hass, entry)
+        deadline = START + timedelta(minutes=5)
+        freezer.move_to(deadline)
+        async_fire_time_changed_exact(hass, deadline)
+        await hass.async_block_till_done()
+        assert state(hass, entry).state == "unavailable"
+        assert state(hass, entry, "b").state == "23"
+        fetch.return_value = response(a=10, town="Galway", b="bad")
+        await coord.async_refresh()
+        assert state(hass, entry).state == "10"
+        assert state(hass, entry).attributes["city"] == "Galway"
+        assert "last_successful_update" not in state(hass, entry).attributes
+        assert not issue(hass, entry)
+        assert state(hass, entry, "b").state == "23"
+        fetch.side_effect = WebDataConnectionError("Offline")
+        await coord.async_refresh()
+        assert state(hass, entry).state == "10" and state(hass, entry, "b").state == "23"
+
+
+async def test_never_retain_a_reading_after_it_becomes_null(hass):
+    with patch(FETCH, return_value=response(a=10, b=2)) as fetch:
+        entry = await setup(hass, failure_mode="keep_last_reading")
+        for value, expected in [(None, "unknown"), ("bad", "unavailable"), (0, "0")]:
+            fetch.return_value = response(a=value, b=3)
+            await entry.runtime_data.async_refresh()
+            assert state(hass, entry).state == expected
+
+
+async def test_legacy_automatic_format_learns_from_successful_strings(hass):
+    with patch(FETCH, return_value=response(a="9.87 kWh", b="9,87")) as fetch:
+        entry = await setup(hass, entities=[{**A, "unit": "kWh"}, B])
+        fetch.return_value = response(a="12.345 kWh", b="12,345")
+        await entry.runtime_data.async_refresh()
+        for key in ("a", "b"):
+            assert state(hass, entry, key).state == "12.345"
+
+
+async def test_persist_format_before_first_poll_and_keep_it_after_reload(hass, api):
+    with patch(FETCH, return_value=response(a="£999", b="9.87 kWh")) as fetch:
+        await api(
+            "create_source",
+            **definition(
+                entities=[{**A, "unit": "GBP", "state_class": "measurement"}, {**B, "unit": "kWh"}]
+            ),
+        )
+        await hass.async_block_till_done()
+        (entry,) = hass.config_entries.async_entries(DOMAIN)
+        assert [e["number_format"] for e in entry.data["entities"]] == ["decimal_dot"] * 2
+        fetch.return_value = response(a="£1,049", b="12.345 kWh")
+        await hass.config_entries.async_reload(entry.entry_id)
+        await hass.async_block_till_done()
+        assert state(hass, entry).state == "1049"
+        assert state(hass, entry, "b").state == "12.345"
+        assert state(hass, entry).attributes["state_class"] == "measurement"
+        fetch.return_value = response(a="£999", b="9.87 kWh")
+        await entry.runtime_data.async_refresh()
+        assert state(hass, entry).state == "999"
+
+
+@pytest.mark.parametrize("old_type", ["number", "text"])
+async def test_ha_rename_and_unchanged_legacy_settings_survive_panel_edits(hass, api, old_type):
+    legacy = {
+        **A,
+        "device_class": "temperature",
+        "state_class": "measurement",
+        "value_type": old_type,
+    }
+    with patch(FETCH, return_value=response(a=14, b=10)):
+        entry = await setup(hass, entities=[legacy])
+        hass.config_entries.async_update_entry(entry, title="Renamed by HA")
+        config = await api("get_source", entry_id=entry.entry_id)
+        assert config["source_name"] == "Renamed by HA"
+        assert "device_class" not in state(hass, entry).attributes
+        edited = definition(
+            source_name=config["source_name"], entities=[{**legacy, "value_type": "number"}, B]
+        )
+        await api(
+            "test_source",
+            entry_id=entry.entry_id,
+            source_type="json",
+            entities=[legacy, B],
+            url=URL,
+        )
+        await api("update_source", entry_id=entry.entry_id, **edited)
+        assert entry.title == "Renamed by HA"
+        assert entry.data["entities"][0]["device_class"] == "temperature"
+        assert state(hass, entry, "b").state == "10"
+        for action, kwargs in [
+            ("create_source", {}),
+            ("update_source", {"entry_id": entry.entry_id}),
+        ]:
+            error = await api(
+                action,
+                failure="invalid_unit",
+                **kwargs,
+                **definition(entities=[{**legacy, "name": "Changed"}]),
+            )
+            assert "Changed" in error and "°C" in error
+        error = await api(
+            "test_source",
+            entry_id="missing",
+            source_type="json",
+            entities=[legacy],
+            url=URL,
+            failure="invalid_unit",
+        )
+        assert "First" in error
+        await api(
+            "update_source",
+            entry_id=entry.entry_id,
+            **definition(entities=[{**legacy, "unit": "°C"}, B]),
+        )
+        assert state(hass, entry).attributes["device_class"] == "temperature"
+
+
+@pytest.mark.parametrize("repair", [True, False])
+async def test_stale_draft_cannot_overwrite_a_rename_or_race_an_options_change(hass, api, repair):
+    with patch(FETCH, return_value=response(a=1, b=2, c="9.87")) as fetch:
+        entry = await setup(hass)
+        params = {"entry_id": entry.entry_id}
+        config = await api("get_source", **params)
+        revision = config["base_revision"]
+        assert revision and "base_revision" not in await api("export_source", **params)
+        hass.config_entries.async_update_entry(entry, title="New name in HA")
+        command = "repair_entity" if repair else "update_source"
+        data = {"entity_key": "a", "path": "/c"} if repair else definition()
+        fetch.reset_mock()
+        message = await api(
+            command, **params, **data, base_revision=revision, failure="source_changed"
+        )
+        assert "Reopen" in message
+        fetch.assert_not_called()
+        config = await api("get_source", **params)
+
+        async def change_while_testing(*args, **kwargs):
+            hass.config_entries.async_update_entry(entry, title="Newer name in HA")
+            return response(a=1, b=2, c="9.87")
+
+        fetch.side_effect = change_while_testing
+        await api(
+            command,
+            **params,
+            **data,
+            base_revision=config["base_revision"],
+            failure="source_changed",
+        )
+        assert entry.title == "Newer name in HA"
+        assert entry.data["entities"] == [A, B]
+        fetch.side_effect = None
+        config = await api("get_source", **params)
+        await api(command, **params, **data, base_revision=config["base_revision"])
+        if repair:
+            assert entry.data["entities"][0]["number_format"] == "decimal_dot"
+
+
+async def test_micro_sign_is_normalised_before_ha_validation(hass, api):
+    with patch(FETCH, return_value=response(a="12 µg/m³")):
+        row = {**A, "unit": "µg/m³", "device_class": "pm25"}
+        await api("create_source", **definition(entities=[row]))
+        await hass.async_block_till_done()
+        (entry,) = hass.config_entries.async_entries(DOMAIN)
+        assert state(hass, entry).attributes["unit_of_measurement"] == "μg/m³"
+        assert state(hass, entry).state == "12"
+
+
+async def test_custom_settings_roundtrip_and_structured_errors(hass, api):
+    row = {**A, "value_type": "binary", "on_words": ["Open now"], "off_words": ["Back later"]}
+    date = {**B, "value_type": "date", "date_format": "day_first"}
+    with patch(FETCH, return_value=response(a="Open now", b="25/12/2026")) as fetch:
+        await api(
+            "create_source",
+            **definition(
+                entities=[row, date], failure_mode="keep_last_reading", max_stale_minutes=3
+            ),
+        )
+        await hass.async_block_till_done()
+        (entry,) = hass.config_entries.async_entries(DOMAIN)
+        assert state(hass, entry, "a", "binary_sensor").state == "on"
+        assert state(hass, entry, "b").state == "2026-12-25"
+        exported = await api("export_source", entry_id=entry.entry_id)
+        assert exported["entities"] == [row, date]
+        assert exported["max_stale_minutes"] == 3
+        fetch.return_value = response(a="Back later", b="26/12/2026")
+        await entry.runtime_data.async_refresh()
+        assert state(hass, entry, "a", "binary_sensor").state == "off"
+        fetch.return_value = response(a="sold out")
+        test = await api("test_source", url=URL, source_type="json", entities=[row, date])
+        assert test["error_codes"] == {"a": "binary", "b": "missing_reading"}

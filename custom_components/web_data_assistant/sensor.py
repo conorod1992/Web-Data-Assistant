@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Any
 
 from homeassistant.components.sensor import (
@@ -10,6 +11,7 @@ from homeassistant.components.sensor import (
     SensorEntity,
     SensorStateClass,
 )
+from homeassistant.components.sensor.const import DEVICE_CLASS_UNITS
 from homeassistant.const import MAX_LENGTH_STATE_STATE, EntityCategory
 from homeassistant.core import HomeAssistant, State
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -109,21 +111,26 @@ class WebDataSensor(WebDataEntity, RestoreSensor):
         if config.value_type in (VALUE_DATE, VALUE_TIMESTAMP):
             self._attr_device_class = SensorDeviceClass(config.value_type)
         elif config.device_class and config.device_class in SensorDeviceClass:
-            self._attr_device_class = SensorDeviceClass(config.device_class)
+            # Older versions could store a temperature without a unit. Keep
+            # its reading usable and wait for a valid unit before converting it.
+            units = DEVICE_CLASS_UNITS.get(config.device_class)
+            if units is None or config.unit in units:
+                self._attr_device_class = SensorDeviceClass(config.device_class)
         if config.state_class and config.state_class in SensorStateClass:
             self._attr_state_class = SensorStateClass(config.state_class)
 
     async def _restore_native(self, state: State) -> Any:
         """Never pass a user-converted HA display reading back as a native value."""
+        native = replace(self._config, date_format="iso", time_format="auto")
         stored = await self.async_get_last_sensor_data()
         if stored is not None:
             if stored.native_unit_of_measurement != self._config.unit:
                 raise ValueError("Native unit changed")
-            return convert_value(stored.native_value, self._config)
+            return convert_value(stored.native_value, native)
         # Pre-0.6 installations only have display states. Refuse mismatched units.
         if state.attributes.get("unit_of_measurement") != self._config.unit:
             raise ValueError("Display unit differs from native unit")
-        return convert_value(state.attributes.get("full_value", state.state), self._config)
+        return convert_value(state.attributes.get("full_value", state.state), native)
 
     @property
     def native_value(self) -> Any:

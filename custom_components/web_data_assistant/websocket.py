@@ -10,6 +10,7 @@ import voluptuous as vol
 from homeassistant import config_entries
 from homeassistant.components import websocket_api
 from homeassistant.core import HomeAssistant
+from homeassistant.util import dt as dt_util
 
 from .client import WebDataClient, WebDataError
 from .const import (
@@ -56,6 +57,8 @@ def _escape_pointer_part(part: str) -> str:
 
 def _compact_preview(value: Any, limit: int = 180) -> str:
     """Return a short preview for a top-level JSON value."""
+    if value is None:
+        return "Unknown"
     rendered = reprlib.repr(value) if isinstance(value, (list, dict)) else str(value)
     text = " ".join(rendered.split())
     return text if len(text) <= limit else f"{text[: limit - 1]}…"
@@ -353,7 +356,7 @@ async def websocket_create_source(
     try:
         await check_config(hass, msg)
     except (ValueError, WebDataError) as err:
-        connection.send_error(msg["id"], "invalid_entities", str(err))
+        connection.send_error(msg["id"], getattr(err, "code", "invalid_entities"), str(err))
         return
 
     try:
@@ -416,7 +419,7 @@ async def websocket_preview_value(
     """Show the exact conversion of a displayed sample without fetching a URL."""
     config = WebDataEntityConfig.from_dict(msg["entity"])
     try:
-        value = convert_value(msg["value"], config)
+        value = convert_value(msg["value"], config, dt_util.DEFAULT_TIME_ZONE)
     except ValueError as err:
         connection.send_error(msg["id"], "invalid_value", str(err))
         return
@@ -426,6 +429,7 @@ async def websocket_preview_value(
 @websocket_api.websocket_command(
     {
         vol.Required("type"): f"{DOMAIN}/test_source",
+        vol.Optional("entry_id"): str,
         vol.Required(CONF_SOURCE_TYPE): vol.In([SOURCE_JSON, SOURCE_SCRAPE]),
         vol.Required(CONF_ENTITIES): vol.All([ENTITY_SCHEMA], vol.Length(min=1, max=100)),
         **COMMON_FIELDS,
@@ -441,13 +445,16 @@ async def websocket_test_source(
         await check_config(hass, msg)
         result = await sample_source(hass, msg)
     except (ValueError, WebDataError) as err:
-        connection.send_error(msg["id"], "test_failed", str(err))
+        connection.send_error(msg["id"], getattr(err, "code", "test_failed"), str(err))
         return
+    empty = [key for key, value in result.values.items() if value is None]
     connection.send_result(
         msg["id"],
         {
             "values": {key: _compact_preview(value) for key, value in result.values.items()},
+            **({"empty_keys": empty} if empty else {}),
             "errors": result.extraction_errors,
+            **({"error_codes": result.error_codes} if result.error_codes else {}),
         },
     )
 

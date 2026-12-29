@@ -1,0 +1,45 @@
+"""Round-trip properties for numbers and text split across HTML nodes."""
+
+import gc
+from html import escape
+
+import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
+
+from custom_components.web_data_assistant.extraction import extract_html_value
+from custom_components.web_data_assistant.values import number_format, parse_number
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _check_random_lifetimes(garbage_collection):
+    """Let Hypothesis see the strong references to its random generator.
+
+    HA's module fixture freezes tracked objects, hiding those references from
+    gc.get_referrers. Restore HA's collection policy after these two tests.
+    """
+    gc.unfreeze()
+    try:
+        yield
+    finally:
+        gc.collect()
+        gc.freeze()
+
+
+@given(st.integers(min_value=-(10**11), max_value=10**11), st.booleans())
+def test_formatted_cents_roundtrip(cents, comma):
+    formatted = f"{cents / 100:,.2f}"
+    if comma:
+        formatted = formatted.translate(str.maketrans(",.", ".,"))
+    text = "€" + formatted + "/kWh"
+    assert number_format(text, "EUR/kWh") == ("decimal_comma" if comma else "decimal_dot")
+    assert parse_number(text, "EUR/kWh") == cents / 100
+
+
+@given(st.text(alphabet="aÀzß<>_&'0123456789,.-/! \t\n£°", min_size=1, max_size=200))
+@settings(deadline=None)
+def test_markup_preserves_punctuation_and_word_boundaries(text):
+    # Inline markup can split a word or number anywhere.
+    mid = len(text) // 2
+    html = f"<p>{escape(text[:mid])}<span>{escape(text[mid:])}</span></p>"
+    assert extract_html_value(html, "p") == " ".join(text.split())

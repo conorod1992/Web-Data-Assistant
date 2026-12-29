@@ -1,0 +1,191 @@
+"""Table-driven cases for changing web readings."""
+
+from datetime import UTC, date, datetime
+from zoneinfo import ZoneInfo
+
+import pytest
+
+from custom_components.web_data_assistant.extraction import (
+    extract_html_entities,
+    extract_json_entities,
+    find_html_text_matches,
+)
+from custom_components.web_data_assistant.models import WebDataEntityConfig as Entity
+from custom_components.web_data_assistant.values import (
+    convert_value,
+    parse_number,
+)
+
+
+@pytest.mark.parametrize(
+    ("text", "unit", "expected"),
+    [
+        ("14.6°", "°C", 14.6),
+        ("-6.1 °", "°F", -6.1),
+        ("GBP 12.99", "GBP", 12.99),
+        ("GBP 12.99", "£", 12.99),
+        ("USD -12.50", None, -12.5),
+        ("€0.25/kWh", "EUR/kWh", 0.25),
+        ("-€0.25/kWh", "€/kWh", -0.25),
+        ("£.99", "GBP", 0.99),
+        ("€,05", "EUR", 0.05),
+        ("EUR 0,25 /kWh", "EUR/kWh", 0.25),
+        ("£1,049", "GBP", 1049),
+        ("₹1,23,456", "INR", 123456),
+        ("₹12,34,567.89", None, 1234567.89),
+        ("INR 1,23,45,678.95", "INR", 12345678.95),
+        ("12 µg/m³", "μg/m³", 12),
+        ("12 μg/m³", "µg/m³", 12),
+        ("14,6", None, 14.6),
+        ("1,234,567.891", None, 1234567.891),
+    ],
+)
+def test_international_readings(text, unit, expected):
+    assert parse_number(text, unit) == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "unit"),
+    [
+        ("GBP 12.99", "EUR"),
+        ("€0.25/kWh", "EUR/MWh"),
+        ("€0.25/kWh", "USD/kWh"),
+        ("12 °F", "°C"),
+        ("12°", "K"),
+        ("₹1,2,345", "INR"),
+        ("12,34,567", "kg"),
+        ("GBP 12.99 EUR", "EUR"),
+        ("21, 22", None),
+        ("21 .22", None),
+        ("12 µg/m³", "mg/m³"),
+        ("12,345", "kWh"),
+    ],
+)
+def test_never_guess_a_different_currency_quantity_or_ambiguous_value(text, unit):
+    with pytest.raises(ValueError):
+        parse_number(text, unit)
+
+
+def test_preserve_text_and_reject_a_list_as_one_number():
+    html = "<p>Dec 29, 2026</p><b>21, 22</b><dl><dt>Price</dt><dd>12</dd></dl>"
+    result = extract_html_entities(
+        html,
+        [
+            Entity("date", "Date", selector="p"),
+            Entity("prices", "Prices", selector="b", value_type="number"),
+            Entity("labels", "Labels", selector="dl"),
+        ],
+    )
+    assert result.values == {"date": "Dec 29, 2026", "labels": "Price 12"}
+    assert result.error_codes == {"prices": "number"}
+
+
+@pytest.mark.parametrize("operation", ["sum", "min", "max", "average"])
+def test_aggregates_do_not_invent_partial_totals_or_misdiagnose_bad_numbers(operation):
+    row = Entity(
+        "cost", "Cost", path="/list", operation=operation, value_type="number", item_path="/cost"
+    )
+
+    def check(*values):
+        return extract_json_entities({"list": [{"cost": x} for x in values]}, [row])
+
+    missing = check("9.87", None)
+    assert missing.values == {"cost": None} and not missing.extraction_errors
+    invalid = check("9.87", "N/A")
+    assert invalid.error_codes == {"cost": "number"}
+    absent = extract_json_entities({"list": [{}]}, [row])
+    assert absent.error_codes == {"cost": "missing_reading"}
+    valid = check("9.87", "12.345")
+    assert valid.number_formats["cost"] == "decimal_dot"
+    assert valid.values["cost"] == pytest.approx(
+        {"min": 9.87, "max": 12.345, "average": 11.1075, "sum": 22.215}[operation]
+    )
+    assert not check("2.5", "3,2").number_formats
+    row.number_format = "decimal_comma"
+    assert not check("9,87", "12,345").extraction_errors
+
+
+def test_scraped_number_format_carries_over_to_a_matching_list():
+    row = Entity("cost", "Cost", selector="b", operation="sum", unit="kWh", value_type="number")
+    sample = extract_html_entities("<b>9.87 kWh</b><b>10 kWh</b>", [row])
+    assert sample.values == {"cost": pytest.approx(19.87)}
+    row.number_format = sample.number_formats["cost"]
+    next_sample = extract_html_entities("<b>12.345 kWh</b><b>10.123 kWh</b>", [row])
+    assert next_sample.values == {"cost": pytest.approx(22.468)}
+
+
+@pytest.mark.parametrize(
+    ("page", "query"),
+    [
+        ("14.6°C", "14.6 °C"),
+        ("14.6 °C", "14.6°C"),
+        ("12 µg/m³", "12μg/m³"),
+        ("£ 12.99", "£12.99"),
+        ("75%", "75 %"),
+        ("10kWh", "10 kWh"),
+    ],
+)
+def test_unit_spacing_is_relaxed_only_during_lookup(page, query):
+    (match,) = find_html_text_matches(f"<p>{page}</p>", query)
+    assert match.text == page
+    assert not find_html_text_matches("<p>12 34</p>", "1234")
+
+
+@pytest.mark.parametrize(
+    ("kind", "raw", "opts", "expected"),
+    [
+        ("binary", "  Open NOW ", {"on_words": ["Open now"]}, True),
+        ("boolean", "SOLD OUT", {"off_words": ["Sold out"]}, "false"),
+        ("binary", "open", {"on_words": ["Open now"]}, True),
+        ("date", "03/04/2026", {"date_format": "day_first"}, date(2026, 4, 3)),
+        ("date", "03.04.2026", {"date_format": "month_first"}, date(2026, 3, 4)),
+        ("date", "29-2-2028", {"date_format": "day_first"}, date(2028, 2, 29)),
+        ("timestamp", "2026-06-02 12:00", {}, datetime(2026, 6, 2, 11, tzinfo=UTC)),
+        ("timestamp", "2026-12-02T12:00", {}, datetime(2026, 12, 2, 12, tzinfo=UTC)),
+        ("timestamp", 1700000000, {}, datetime.fromtimestamp(1700000000, UTC)),
+        ("timestamp", "1700000000123", {}, datetime.fromtimestamp(1700000000.123, UTC)),
+        ("timestamp", 1234, {"time_format": "unix_ms"}, datetime.fromtimestamp(1.234, UTC)),
+        ("timestamp", -1, {"time_format": "unix"}, datetime.fromtimestamp(-1, UTC)),
+    ],
+)
+def test_new_types_across_sources_and_saved_definitions(kind, raw, opts, expected):
+    zone = ZoneInfo("Europe/Dublin")
+    row = Entity("x", "Example", value_type=kind, path="/x", **opts)
+    assert Entity.from_dict(row.as_dict()) == row
+    assert extract_json_entities({"x": raw}, [row], zone).values == {"x": expected}
+    row.selector = "span"
+    assert extract_html_entities(f"<span>{raw}</span>", [row], zone).values == {"x": expected}
+
+
+@pytest.mark.parametrize(
+    ("kind", "raw", "opts"),
+    [
+        ("binary", "Reopened now", {"on_words": ["Open now"]}),
+        ("binary", "Closed", {"on_words": ["closed"]}),
+        ("binary", "yes", {"on_words": ["Free"], "off_words": [" FREE "]}),
+        ("timestamp", "2026-03-29 01:30", {}),  # skipped
+        ("timestamp", "2026-10-25 01:30", {}),  # repeated
+        ("timestamp", "170", {}),
+        ("timestamp", "infinity", {"time_format": "unix"}),
+        ("timestamp", "999999999999999", {"time_format": "unix"}),
+        ("timestamp", "2026-12-01", {}),
+        ("date", "03.04/2026", {"date_format": "day_first"}),
+        ("date", "04/31/2026", {"date_format": "month_first"}),
+    ],
+)
+def test_bad_dates_and_unrecognised_labels_are_not_silently_converted(kind, raw, opts):
+    with pytest.raises(ValueError):
+        convert_value(
+            raw, Entity("x", "Example", value_type=kind, **opts), ZoneInfo("Europe/Dublin")
+        )
+
+
+@pytest.mark.parametrize(
+    "kind", ["text", "boolean", "binary", "number", "date", "timestamp", "json"]
+)
+def test_null_distinct_from_missing(kind):
+    x = Entity("x", "Gust", path="/gust", value_type=kind)
+    result = extract_json_entities({"gust": None}, [x])
+    assert result.values == {"x": None}
+    assert not result.extraction_errors
+    assert extract_json_entities({}, [x]).error_codes == {"x": "missing_reading"}

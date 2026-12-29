@@ -66,14 +66,14 @@
       },
       "behaviour": {
         "title": "Updates and connection problems",
-        "description": "Choose how often this source updates and what its sensors should do if the website or API temporarily cannot be reached.",
+        "description": "Choose how often to check for changes and what happens if the website is offline or a reading fails.",
         "data": {
           "scan_interval": "Update interval (minutes)",
-          "failure_mode": "If the source cannot be reached",
+          "failure_mode": "When an update fails",
           "max_stale_minutes": "Maximum age of retained value (minutes)"
         },
         "data_description": {
-          "max_stale_minutes": "Optional. When keeping the last value, mark it unavailable once the last successful update is older than this. Leave empty to keep it indefinitely."
+          "max_stale_minutes": "Optional. Each reading expires this many minutes after its own last good update. Leave empty to keep it indefinitely."
         }
       },
       "scrape_value": {
@@ -82,10 +82,12 @@
         "data": {
           "sensor_name": "Sensor name",
           "unit": "Unit (optional)",
+          "number_format": "Number format",
           "add_another": "Add another value from this page"
         },
         "data_description": {
           "unit": "For example, °C for temperature or GBP for a price. Leave blank for text.",
+          "number_format": "Choose how this site writes numbers, even if today’s reading has no separators. Automatic stops on ambiguous values.",
           "add_another": "Track another reading from this page. The sensors will share one website check."
         }
       },
@@ -127,7 +129,7 @@
         "description": "Adjust how often this source refreshes and how temporary source failures are handled.",
         "data": {
           "scan_interval": "Update interval (minutes)",
-          "failure_mode": "If the source cannot be reached",
+          "failure_mode": "When an update fails",
           "max_stale_minutes": "Maximum age of retained value (minutes)"
         },
         "data_description": {
@@ -143,10 +145,18 @@
         "json": "In a data link from a service"
       }
     },
+    "number_format": {
+      "options": {
+        "auto": "Automatic",
+        "decimal_dot": "Decimal point · 1,234.56",
+        "decimal_comma": "Decimal comma · 1.234,56"
+      }
+    },
     "failure_mode": {
       "options": {
         "unavailable": "Mark sensors unavailable",
-        "keep_last": "Keep the last known value"
+        "keep_last": "Keep the last reading if the website is offline",
+        "keep_last_reading": "Keep the last reading if the website or reading fails"
       }
     }
   },
@@ -157,7 +167,7 @@
     },
     "extraction_failed": {
       "title": "Check the readings from {source}",
-      "description": "The website or service may have changed. Open [Web Data Assistant](/web-data-assistant) and choose Fix reading or Edit to find the value again."
+      "description": "A reading failed two checks in a row. The website or service may have changed. Open [Web Data Assistant](/web-data-assistant) and choose Fix reading or Edit to find the value again."
     }
   },
   "entity": {

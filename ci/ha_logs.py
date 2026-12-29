@@ -11,7 +11,7 @@ class CheckLogs(logging.Handler):
         self.failures: list[str] = []
         self.expected = set()
         if offline:
-            self.expected.add("Error fetching Station source data: Source returned HTTP 503")
+            self.expected.add("Error fetching Local weather source data: Source returned HTTP 503")
         if expired_key:
             self.expected.add(
                 "Error fetching Updated kitchen source data: Source returned HTTP 401. "

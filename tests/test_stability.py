@@ -72,6 +72,8 @@ async def test_bad_reading_never_freezes_and_repairs_clear(hass):
         await entry.runtime_data.async_refresh()
         assert hass.states.get(eid).state == "unavailable"
         assert entry.runtime_data.last_update_success
+        assert not ir.async_get(hass).async_get_issue(DOMAIN, issue)
+        await entry.runtime_data.async_refresh()
         assert ir.async_get(hass).async_get_issue(DOMAIN, issue)
         fetch.return_value = response("1,234.5")
         await entry.runtime_data.async_refresh()

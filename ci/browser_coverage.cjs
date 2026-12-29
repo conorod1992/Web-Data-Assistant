@@ -14,6 +14,7 @@ async function run(staging) {
   const sources = new Map();
   fs.mkdirSync(path.join(staging, "frontend"));
   fs.copyFileSync("frontend/package.json", path.join(staging, "frontend", "package.json"));
+  fs.copyFileSync("frontend/units.json", path.join(staging, "frontend", "units.json"));
   for (const file of fs.readdirSync("frontend").filter((name) => name.endsWith(".js"))) {
     const filename = path.resolve("frontend", file);
     const instrument = createInstrumenter({ esModules: true, compact: false });

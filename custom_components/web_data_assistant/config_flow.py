@@ -39,10 +39,11 @@ from .const import (
     DEFAULT_SCAN_INTERVAL_MINUTES,
     DEFAULT_VERIFY_SSL,
     DOMAIN,
-    FAILURE_KEEP_LAST,
+    FAILURE_MODES,
     FAILURE_UNAVAILABLE,
     METHOD_GET,
     METHOD_POST,
+    NUMBER_FORMATS,
     SOURCE_JSON,
     SOURCE_SCRAPE,
     VALUE_BOOLEAN,
@@ -54,7 +55,7 @@ from .extraction import discover_json_candidates, find_html_text_matches
 from .frontend import async_register_frontend
 from .models import HtmlMatch, JsonCandidate, WebDataEntityConfig
 from .urls import display_origin
-from .values import parse_number
+from .values import is_price_unit, number_format, parse_number
 from .websocket import async_register_websocket_commands
 
 
@@ -198,7 +199,9 @@ class WebDataAssistantConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
         return self.async_show_form(
             step_id="connection" if advanced else "source",
-            data_schema=vol.Schema(fields),
+            # Redisplay the submitted text only within this active admin flow.
+            # A cleared field must never fall back to a previously submitted key.
+            data_schema=self.add_suggested_values_to_schema(vol.Schema(fields), user_input or {}),
             errors=errors,
         )
 
@@ -364,13 +367,16 @@ class WebDataAssistantConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         if match is None:
             return await self.async_step_scrape_search()
 
+        fmt = number_format(match.text, None)
         if user_input is not None:
             name = str(user_input.get("sensor_name", "")).strip()
+            unit = str(user_input.get(CONF_UNIT, "")).strip()
+            fmt = user_input.get("number_format", "auto")
+            if fmt == "auto":
+                fmt = number_format(match.text, unit)
             if not name:
                 errors["sensor_name"] = "required"
-            elif user_input.get(CONF_UNIT) and not self._valid_reading(
-                match.text, user_input[CONF_UNIT]
-            ):
+            elif unit and not self._valid_reading(match.text, unit, fmt):
                 errors[CONF_UNIT] = "invalid_number"
             elif any(
                 entity.get("selector") == match.selector
@@ -384,10 +390,10 @@ class WebDataAssistantConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     name=name,
                     selector=match.selector,
                     index=match.index,
-                    unit=str(user_input.get(CONF_UNIT, "")).strip() or None,
-                    value_type=VALUE_NUMBER
-                    if str(user_input.get(CONF_UNIT, "")).strip()
-                    else VALUE_TEXT,
+                    unit=unit or None,
+                    value_type=VALUE_NUMBER if unit else VALUE_TEXT,
+                    number_format=fmt if unit else "auto",
+                    state_class="measurement" if is_price_unit(unit) else None,
                 ).as_dict()
                 entities.append(entity)
                 self._source[CONF_ENTITIES] = entities
@@ -409,6 +415,11 @@ class WebDataAssistantConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                         vol.Length(min=1, max=100),
                     ),
                     vol.Optional(CONF_UNIT): str,
+                    vol.Optional("number_format", default=fmt): SelectSelector(
+                        SelectSelectorConfig(
+                            options=list(NUMBER_FORMATS), translation_key="number_format"
+                        )
+                    ),
                     vol.Required("add_another", default=False): bool,
                 }
             ),
@@ -425,7 +436,7 @@ class WebDataAssistantConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         """Configure refresh and failure behaviour."""
         if user_input is not None:
             self._source.update(user_input)
-            if self._source.get(CONF_FAILURE_MODE) != FAILURE_KEEP_LAST:
+            if self._source.get(CONF_FAILURE_MODE) == FAILURE_UNAVAILABLE:
                 self._source.pop(CONF_MAX_STALE_MINUTES, None)
             elif not self._source.get(CONF_MAX_STALE_MINUTES):
                 self._source.pop(CONF_MAX_STALE_MINUTES, None)
@@ -447,7 +458,7 @@ class WebDataAssistantConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                         default=DEFAULT_FAILURE_MODE,
                     ): SelectSelector(
                         SelectSelectorConfig(
-                            options=[FAILURE_UNAVAILABLE, FAILURE_KEEP_LAST],
+                            options=list(FAILURE_MODES),
                             translation_key="failure_mode",
                         )
                     ),
@@ -459,9 +470,9 @@ class WebDataAssistantConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         )
 
     @staticmethod
-    def _valid_reading(value: str, unit: str) -> bool:
+    def _valid_reading(value: str, unit: str, fmt: str) -> bool:
         try:
-            parse_number(value, unit.strip())
+            parse_number(value, unit, fmt)
         except ValueError:
             return False
         return True
@@ -525,7 +536,7 @@ class WebDataAssistantOptionsFlow(config_entries.OptionsFlowWithReload):
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """Manage Web Data Assistant options."""
         if user_input is not None:
-            if user_input.get(CONF_FAILURE_MODE) != FAILURE_KEEP_LAST or not user_input.get(
+            if user_input.get(CONF_FAILURE_MODE) == FAILURE_UNAVAILABLE or not user_input.get(
                 CONF_MAX_STALE_MINUTES
             ):
                 # An explicit null overrides a limit inherited from entry.data.
@@ -556,7 +567,7 @@ class WebDataAssistantOptionsFlow(config_entries.OptionsFlowWithReload):
                 ),
                 vol.Required(CONF_FAILURE_MODE): SelectSelector(
                     SelectSelectorConfig(
-                        options=[FAILURE_UNAVAILABLE, FAILURE_KEEP_LAST],
+                        options=list(FAILURE_MODES),
                         translation_key="failure_mode",
                     )
                 ),
