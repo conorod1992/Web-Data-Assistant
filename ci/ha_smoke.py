@@ -15,7 +15,13 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
 
+from ha_logs import CheckLogs
+from ha_upgrade import upgrades, verify_upgrade
+
 DOMAIN = "web_data_assistant"
+COMPONENTS = Path(
+    os.environ.get("WDA_COMPONENTS", Path(__file__).resolve().parents[1] / "custom_components")
+)
 
 
 class Weather(BaseHTTPRequestHandler):
@@ -31,7 +37,7 @@ class Weather(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(
                 (
-                    '<meta charset="windows-1252"><p id="cost">£12<span>.99</span></p>'
+                    '<meta charset="windows-1252"><p id="cost">£12<span>.99</span></p><div>In stock</div><div>In stock</div>'
                     '<script type="application/ld+json">{"town":"Dublin"}</script>'
                 ).encode("cp1252")
             )
@@ -48,6 +54,7 @@ class Weather(BaseHTTPRequestHandler):
                         "data": {"station": "Dublin"},
                         "date": "2026-12-29",
                         "observed": "2026-12-29T11:00:00Z",
+                        **({"wind": 8} if self.path == "/legacy" else {}),
                     }
                 ).encode()
             )
@@ -97,7 +104,12 @@ async def boot(config_dir: str, url: str, port: str, cycle: str):
     await hass.async_start()
     try:
         assert await async_setup_component(hass, "scrape", {})
+        if cycle == "0":
+            await check_setup(hass, url, port)
         assert await async_setup_component(hass, DOMAIN, {})
+        if cycle in ("previous", "upgraded"):
+            await verify_upgrade(hass, url, cycle == "previous")
+            return
         if cycle == "0":
             result = await hass.config_entries.flow.async_init(
                 DOMAIN,
@@ -163,7 +175,115 @@ async def boot(config_dir: str, url: str, port: str, cycle: str):
         await hass.async_stop()
 
 
-async def check_panel(hass, url, port):
+async def check_setup(hass, url, port):
+    """Start with no entries and exercise HA's actual Add Integration HTTP views."""
+    from aiohttp import ClientSession
+    from homeassistant.auth.const import GROUP_ID_ADMIN
+    from homeassistant.helpers import entity_registry as er
+    from homeassistant.setup import async_setup_component
+
+    assert not hass.config_entries.async_entries(DOMAIN)
+    assert await async_setup_component(hass, "config", {})
+    if os.environ.get("WDA_BROWSER"):
+        await check_panel(hass, url, port, "ha_setup.mjs")
+        await hass.async_block_till_done()
+        (entry,) = hass.config_entries.async_entries(DOMAIN)
+        assert entry.title == "Native station" and entry.state.value == "loaded"
+        assert "/open" in {row["path"] for row in entry.data["entities"]}
+        assert entry.options["scan_interval"] == 17
+        await hass.config_entries.async_remove(entry.entry_id)
+        await hass.async_block_till_done()
+    origin = f"http://127.0.0.1:{port}"
+    user = await hass.auth.async_create_user("Setup test", group_ids=[GROUP_ID_ADMIN])
+    token = await hass.auth.async_create_refresh_token(user, client_id=origin + "/")
+    access = hass.auth.async_create_access_token(token, "127.0.0.1")
+    endpoint = origin + "/api/config/config_entries"
+    async with ClientSession(headers={"Authorization": f"Bearer {access}"}) as client:
+
+        async def submit(path, data, expected):
+            async with client.post(endpoint + path, json=data) as response:
+                assert response.status == 200, (expected, response.status)
+                result = await response.json()
+            assert (result.get("step_id") or result["type"]) == expected, (
+                expected,
+                result["type"],
+                result.get("errors"),
+            )
+            if result["type"] == "form":
+                assert result["data_schema"] and isinstance(result["data_schema"], list)
+            return result
+
+        for mode in ("json_values", "json_full", "scrape"):
+            page = mode == "scrape"
+            flow = await submit("/flow", {"handler": DOMAIN}, "user")
+            path = "/flow/" + flow["flow_id"]
+            await submit(
+                path,
+                {"source_name": "  Test source  ", "source_type": "scrape" if page else "json"},
+                "source",
+            )
+            target = url.rsplit("/", 1)[0] + "/page" if page else url
+            if mode == "json_values":
+                retry = await submit(path, {"url": url + "/expired"}, "source")
+                assert retry["errors"] == {"base": "unauthorized"}
+            await submit(path, {"url": target}, "scrape_search" if page else "json_mode")
+            if page:
+                await submit(path, {"search_text": "  £12.99  "}, "scrape_value")
+                await submit(
+                    path,
+                    {"sensor_name": "  Price  ", "unit": "GBP", "add_another": True},
+                    "scrape_search",
+                )
+                await submit(path, {"search_text": "In stock"}, "scrape_match")
+                await submit(path, {"match": "0"}, "scrape_value")
+                await submit(path, {"sensor_name": "Stock"}, "behaviour")
+            else:
+                await submit(path, {"next_step_id": mode}, mode)
+                data = {"confirm": True} if mode == "json_full" else {"selected_values": ["/open"]}
+                await submit(path, data, "behaviour")
+            await submit(
+                path,
+                {"scan_interval": 5, "failure_mode": "keep_last", "max_stale_minutes": 30},
+                "create_entry",
+            )
+            await hass.async_block_till_done()
+            (entry,) = hass.config_entries.async_entries(DOMAIN)
+            assert entry.state.value == "loaded" and entry.title == "Test source"
+            rows = entry.data["entities"]
+            registry = er.async_get(hass)
+            readings = [
+                hass.states.get(
+                    registry.async_get_entity_id("sensor", DOMAIN, f"{entry.entry_id}_{row['key']}")
+                )
+                for row in rows
+            ]
+            if page:
+                assert [row["name"] for row in rows] == ["Price", "Stock"]
+                assert [state.state for state in readings] == ["12.99", "In stock"]
+            elif mode == "json_full":
+                assert readings[0].state == "Loaded"
+                assert readings[0].attributes["data"]["temp"] == "21 °C"
+            else:
+                assert [state.state for state in readings] == ["yes"]
+            options = await submit("/options/flow", {"handler": entry.entry_id}, "init")
+            await submit(
+                "/options/flow/" + options["flow_id"],
+                {"scan_interval": 10, "failure_mode": "keep_last"},
+                "create_entry",
+            )
+            await hass.async_block_till_done()
+            assert entry.state.value == "loaded"
+            assert entry.options["scan_interval"] == 10
+            assert entry.data["max_stale_minutes"] == 30
+            assert entry.options["max_stale_minutes"] is None
+            await hass.config_entries.async_remove(entry.entry_id)
+            await hass.async_block_till_done()
+            assert not hass.config_entries.async_entries(DOMAIN)
+            assert all(hass.states.get(state.entity_id) is None for state in readings)
+            print(f"HA setup and options over HTTP passed for {mode}", flush=True)
+
+
+async def check_panel(hass, url, port, script="ha_panel.mjs"):
     """Use only the disposable loopback instance, with credentials passed via stdin."""
     from homeassistant.auth.const import GROUP_ID_ADMIN
 
@@ -180,7 +300,7 @@ async def check_panel(hass, url, port):
     }
     proc = await asyncio.create_subprocess_exec(
         "node",
-        str(Path(__file__).with_name("ha_panel.mjs")),
+        str(Path(__file__).with_name(script)),
         stdin=asyncio.subprocess.PIPE,
     )
     await proc.communicate(json.dumps({"auth": auth, "url": url}).encode())
@@ -193,7 +313,7 @@ def main():
         ThreadingHTTPServer(("127.0.0.1", 0), Weather) as server,
     ):
         shutil.copytree(
-            Path(__file__).resolve().parents[1] / "custom_components",
+            COMPONENTS,
             Path(folder) / "custom_components",
             ignore=shutil.ignore_patterns("__pycache__"),
         )
@@ -202,16 +322,27 @@ def main():
         with socket.socket() as sock:
             sock.bind(("127.0.0.1", 0))
             port = str(sock.getsockname()[1])
-        for cycle in range(3):
-            Weather.offline = cycle > 0
+
+        def run(directory, cycle):
             subprocess.run(
-                [sys.executable, __file__, folder, url, port, str(cycle)], check=True, timeout=100
+                [sys.executable, __file__, directory, url, port, cycle], check=True, timeout=120
             )
+
+        if os.environ.get("WDA_UPGRADE"):
+            upgrades(folder, COMPONENTS, run)
+        else:
+            for cycle in range(3):
+                Weather.offline = cycle > 0
+                run(folder, str(cycle))
         server.shutdown()
 
 
 if __name__ == "__main__":
     if len(sys.argv) > 1:
-        asyncio.run(boot(*sys.argv[1:]))
+        with CheckLogs(
+            offline=sys.argv[-1] in ("1", "2"),
+            expired_key=sys.argv[-1] == "0" and bool(os.environ.get("WDA_BROWSER")),
+        ):
+            asyncio.run(boot(*sys.argv[1:]))
     else:
         main()

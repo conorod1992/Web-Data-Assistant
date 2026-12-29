@@ -1,13 +1,6 @@
-// Run by ha_smoke.py with a fresh, disposable Home Assistant instance.
-import { readFileSync } from "node:fs";
-import { chromium, expect } from "@playwright/test";
+import { expect } from "@playwright/test";
+import { browser, page, errors, open, url } from "./ha_browser.mjs";
 
-const { auth, url } = JSON.parse(readFileSync(0, "utf8"));
-const browser = await chromium.launch();
-const page = await browser.newPage({ viewport: { width: 1370, height: 900 } });
-page.setDefaultTimeout(7500);
-const errors = [];
-page.on("pageerror", (e) => errors.push(e.message));
 const root = page.locator("web-data-assistant-panel");
 const button = (name) => root.getByRole("button", { name, exact: true });
 const field = (name) => root.getByLabel(name, { exact: true });
@@ -17,27 +10,9 @@ async function screenshot(name) {
 }
 
 try {
-  await page.addInitScript((tokens) => {
-    if (location.origin !== tokens.hassUrl) return;
-    localStorage.setItem("hassTokens", JSON.stringify(tokens));
-  }, auth);
-  await page.goto(auth.hassUrl + "/web-data-assistant");
+  await open("/web-data-assistant");
   await expect(root.locator(".source-card")).toHaveCount(1, { timeout: 15000 });
   await expect(root.locator(".reading").first()).toContainText("69.8");
-  // HA may ask to keep the loopback binding on a fresh install.
-  const confirm = page.getByRole("button", { name: "Confirm", exact: true });
-  if (
-    await page
-      .getByText("Confirm new HTTP server configuration")
-      .waitFor({ timeout: 2000 })
-      .then(
-        () => true,
-        () => false,
-      )
-  ) {
-    await confirm.click();
-    await expect(confirm).toBeHidden();
-  }
   await screenshot("initial");
   await button("Add source").click();
   await field("Source name").fill("Kitchen");
