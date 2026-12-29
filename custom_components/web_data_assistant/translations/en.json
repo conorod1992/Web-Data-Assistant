@@ -26,9 +26,9 @@
         },
         "data_description": {
           "headers": "Optional request headers as a JSON object, such as an Authorization header with a bearer token.",
-          "payload": "Optional raw request body. Usually only needed for POST requests.",
+          "payload": "Optional POST body. JSON objects and arrays are detected automatically. You can also set a Content-Type header.",
           "verify_ssl": "Keep enabled unless you intentionally connect to a source with a self-signed certificate.",
-          "url": "Use the date field for the local date in YYYY-MM-DD format."
+          "url": "For a date in the URL, open the sidebar panel and see “Paste cURL or use today’s date”."
         }
       },
       "json_mode": {
@@ -103,7 +103,10 @@
       "select_value": "Select at least one value.",
       "text_not_found": "That text could not be found in the fetched page. Check the value exactly as it currently appears.",
       "duplicate_value": "That page element has already been added as a sensor.",
-      "invalid_number": "The selected value does not match that unit or number format."
+      "invalid_number": "The selected value does not match that unit or number format.",
+      "unauthorized": "The source rejected the credentials (401). Check your API key or sign-in details.",
+      "forbidden": "The source denied access (403). Check permissions. The site may block Home Assistant.",
+      "not_found": "This address was not found (404). Check whether the page moved."
     }
   },
   "options": {
@@ -117,7 +120,7 @@
           "max_stale_minutes": "Maximum age of retained value (minutes)"
         },
         "data_description": {
-          "max_stale_minutes": "Optional. When keeping the last value, mark it unavailable once the retained value becomes older than this."
+          "max_stale_minutes": "When keeping the last value, mark it unavailable after this many minutes. Clear the field to remove the age limit."
         }
       }
     }
@@ -144,6 +147,18 @@
     "extraction_failed": {
       "title": "Check the readings from {source}",
       "description": "One or more readings could not be extracted. Open [Web Data Assistant](/web-data-assistant) and use Repair or Edit to check the selector, path and value type."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "source_status": {
+        "name": "Source status",
+        "state": {
+          "ok": "OK",
+          "source_error": "Source error",
+          "extraction_error": "Extraction error"
+        }
+      }
     }
   }
 }

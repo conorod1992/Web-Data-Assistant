@@ -4,11 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import codecs
-import json
-import math
 import re
 from typing import Any
-from urllib.parse import urlsplit, urlunsplit
 
 import aiohttp
 from bs4.dammit import EncodingDetector
@@ -17,6 +14,7 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.util import dt as dt_util
 
 from .const import DEFAULT_REQUEST_TIMEOUT, MAX_RESPONSE_BYTES, METHOD_GET
+from .json_data import load_json
 from .models import FetchResponse
 
 
@@ -27,28 +25,13 @@ class WebDataError(Exception):
 class WebDataConnectionError(WebDataError):
     """Raised when a source cannot be reached successfully."""
 
+    def __init__(self, message: str, *, status: int | None = None) -> None:
+        super().__init__(message)
+        self.status = status
+
 
 class WebDataResponseError(WebDataError):
     """Raised when a source returns an unusable response."""
-
-
-def _reject_non_standard_json_constant(value: str) -> None:
-    """Reject NaN and Infinity constants that are not valid JSON."""
-    raise ValueError(f"Invalid JSON constant: {value}")
-
-
-def display_origin(value: str) -> str:
-    """Only show the origin. Paths can contain credentials, even without queries."""
-    try:
-        parts = urlsplit(value)
-        host = parts.hostname or ""
-        if ":" in host:
-            host = f"[{host}]"
-        if parts.port is not None:
-            host = f"{host}:{parts.port}"
-        return urlunsplit((parts.scheme, host, "", "", ""))
-    except ValueError:
-        return ""
 
 
 def dated_url(url: str) -> str:
@@ -62,20 +45,6 @@ def dated_url(url: str) -> str:
     )
 
 
-def _finite_float(value: str) -> float:
-    number = float(value)
-    if not math.isfinite(number):
-        raise ValueError("JSON number is out of range")
-    return number
-
-
-def load_json(text: str) -> Any:
-    """Reject non-standard JSON and numbers that would overflow an HA state."""
-    return json.loads(
-        text, parse_constant=_reject_non_standard_json_constant, parse_float=_finite_float
-    )
-
-
 def request_headers_for(
     method: str, headers: dict[str, str] | None, payload: str | None, body_format: str
 ) -> dict[str, str]:
@@ -85,8 +54,8 @@ def request_headers_for(
     for name, value in result.items():
         key = name.casefold()
         if (
-            not re.fullmatch(r"[a-zA-Z0-9!#$%&'*+.^_|~-]+", name)
-            or re.search(r"[\r\n\x00]", value)
+            not re.fullmatch(r"[a-zA-Z0-9!#$%&'*+.^_`|~-]+", name)
+            or re.search(r"[\x00-\x08\x0a-\x1f\x7f]", value)
             or key in lower
             or key in {"content-length", "transfer-encoding"}
         ):
@@ -137,6 +106,7 @@ class WebDataClient:
 
     def __init__(self, hass: HomeAssistant) -> None:
         """Initialise the client."""
+        self._hass = hass
         self._session = async_get_clientsession(hass)
 
     async def async_fetch(
@@ -194,7 +164,7 @@ class WebDataClient:
                             404: ". Check the address. The page may have moved.",
                         }.get(response.status, "")
                         raise WebDataConnectionError(
-                            f"Source returned HTTP {response.status}{hint}"
+                            f"Source returned HTTP {response.status}{hint}", status=response.status
                         )
 
                     if (
@@ -232,7 +202,7 @@ class WebDataClient:
         json_data: Any | None = None
         if parse_json:
             try:
-                json_data = load_json(text)
+                json_data = await self._hass.async_add_executor_job(load_json, text)
             except (TypeError, ValueError, RecursionError) as err:
                 raise WebDataResponseError(
                     "The source responded successfully but did not return valid JSON"

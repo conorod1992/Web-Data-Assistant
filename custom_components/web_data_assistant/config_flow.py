@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 from typing import Any
-from urllib.parse import urlsplit
 
 import voluptuous as vol
 from homeassistant import config_entries
@@ -20,7 +19,7 @@ from homeassistant.helpers.selector import (
 )
 from homeassistant.util import slugify
 
-from .client import WebDataClient, WebDataError
+from .client import WebDataClient, WebDataConnectionError, WebDataError
 from .const import (
     CONF_ENTITIES,
     CONF_FAILURE_MODE,
@@ -53,6 +52,7 @@ from .const import (
 from .extraction import discover_json_candidates, find_html_text_matches
 from .frontend import async_register_frontend
 from .models import HtmlMatch, JsonCandidate, WebDataEntityConfig
+from .urls import display_origin
 from .values import parse_number
 from .websocket import async_register_websocket_commands
 
@@ -135,6 +135,12 @@ class WebDataAssistantConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                         verify_ssl=self._source.get(CONF_VERIFY_SSL, DEFAULT_VERIFY_SSL),
                         parse_json=self._source[CONF_SOURCE_TYPE] == SOURCE_JSON,
                     )
+                except WebDataConnectionError as err:
+                    errors["base"] = {
+                        401: "unauthorized",
+                        403: "forbidden",
+                        404: "not_found",
+                    }.get(err.status, "cannot_connect")
                 except WebDataError:
                     errors["base"] = "cannot_connect"
                 else:
@@ -448,8 +454,7 @@ class WebDataAssistantConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     @staticmethod
     def _is_http_url(value: str) -> bool:
         """Return whether a URL is a usable HTTP(S) endpoint."""
-        parts = urlsplit(value)
-        return parts.scheme.casefold() in {"http", "https"} and bool(parts.netloc)
+        return bool(display_origin(value))
 
     @staticmethod
     def _infer_value_type(value: Any) -> str:

@@ -69,7 +69,7 @@ def _normalise_number(text: str, unit: str | None, fmt: str) -> str:
     text = " ".join(text.split()).replace("−", "-")
     if unit and text.endswith(unit):
         text = text.removesuffix(unit).rstrip()
-    elif text.endswith("%"):
+    elif not unit and text.endswith("%"):
         text = text[:-1].rstrip()
     sign = ""
     if text.startswith(("+", "-")):
@@ -166,4 +166,6 @@ def convert_value(value: Any, config: WebDataEntityConfig) -> Any:
             ) from err
     if value is None:
         raise ValueError("The selected value is null.")
+    if isinstance(value, (dict, list)):
+        raise ValueError("Choose a single value or store structured data as an attribute.")
     return str(value)

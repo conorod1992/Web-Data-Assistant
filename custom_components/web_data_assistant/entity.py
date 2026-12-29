@@ -33,6 +33,17 @@ from .models import WebDataEntityConfig
 from .values import attribute_names, convert_value
 
 
+def source_device(entry: WebDataAssistantConfigEntry) -> DeviceInfo:
+    """Group readings and the diagnostic entity under the same source."""
+    return DeviceInfo(
+        entry_type=DeviceEntryType.SERVICE,
+        identifiers={(DOMAIN, entry.entry_id)},
+        name=entry.title,
+        manufacturer="Web Data Assistant",
+        model="Web data source",
+    )
+
+
 @dataclass
 class WebRestoreData(SensorExtraStoredData):
     """Keep freshness in HA's private restore store, outside recorded attributes."""
@@ -66,13 +77,7 @@ class WebDataEntity(CoordinatorEntity[WebDataCoordinator]):
         self._cancel_stale_timer: Callable[[], None] | None = None
         self._attr_name = None if config.name == entry.title else config.name
         self._attr_unique_id = f"{entry.entry_id}_{config.key}"
-        self._attr_device_info = DeviceInfo(
-            entry_type=DeviceEntryType.SERVICE,
-            identifiers={(DOMAIN, entry.entry_id)},
-            name=entry.title,
-            manufacturer="Web Data Assistant",
-            model="Web data source",
-        )
+        self._attr_device_info = source_device(entry)
 
     def _live_value_available(self) -> bool:
         """Return whether the coordinator currently retains this entity's value."""

@@ -12,6 +12,7 @@ import soupsieve
 from bs4 import BeautifulSoup, NavigableString, Tag
 
 from .const import MAX_HTML_MATCHES, MAX_JSON_DISCOVERY_VALUES, MAX_PREVIEW_LENGTH
+from .json_data import load_json
 from .models import (
     ExtractionResult,
     HtmlMatch,
@@ -44,46 +45,46 @@ def _unescape_pointer_part(part: str) -> str:
 def _iter_json_scalars(data: Any) -> Iterator[JsonCandidate]:
     """Yield every scalar value in a JSON document without applying a UI cap."""
 
-    def walk(value: Any, pointer: str, display: str) -> Iterator[JsonCandidate]:
+    # Iterate lazily so previewing a large array uses only one frame per level
+    # and does not have to build every pointer before the 250-value cutoff.
+    stack = [iter([(data, "", "")])]
+
+    def children(value: Any, pointer: str, display: str):
         if isinstance(value, dict):
             for key, child in value.items():
                 part = _escape_pointer_part(str(key))
-                child_pointer = f"{pointer}/{part}"
-                child_display = f"{display}.{key}" if display else str(key)
-                yield from walk(child, child_pointer, child_display)
-            return
-
-        if isinstance(value, list):
+                yield child, f"{pointer}/{part}", f"{display}.{key}" if display else str(key)
+        else:
             for index, child in enumerate(value):
-                child_pointer = f"{pointer}/{index}"
-                child_display = f"{display}[{index}]" if display else f"[{index}]"
-                yield from walk(child, child_pointer, child_display)
-            return
+                yield child, f"{pointer}/{index}", f"{display}[{index}]"
 
-        yield JsonCandidate(
-            path=pointer or "",
-            value=value,
-            display_path=display or "(root)",
-            preview=_preview(value),
-        )
-
-    yield from walk(data, "", "")
+    while stack:
+        frame = next(stack[-1], None)
+        if frame is None:
+            stack.pop()
+            continue
+        value, pointer, display = frame
+        if isinstance(value, (list, dict)):
+            stack.append(children(value, pointer, display))
+        else:
+            yield JsonCandidate(
+                path=pointer, value=value, display_path=display or "(root)", preview=_preview(value)
+            )
 
 
 def discover_json_candidates(data: Any) -> tuple[list[JsonCandidate], bool]:
     """Return capped JSON candidates plus whether additional values were omitted."""
     candidates: list[JsonCandidate] = []
     iterator = _iter_json_scalars(data)
-    for _ in range(MAX_JSON_DISCOVERY_VALUES + 1):
-        try:
-            candidate = next(iterator)
-        except StopIteration:
+    truncated = False
+    for candidate in iterator:
+        if len(candidates) == MAX_JSON_DISCOVERY_VALUES:
+            truncated = True
             break
+        if len(candidate.path) > 2000 or candidate.path.count("/") > 100:
+            truncated = True
+            continue
         candidates.append(candidate)
-
-    truncated = len(candidates) > MAX_JSON_DISCOVERY_VALUES
-    if truncated:
-        candidates.pop()
     return candidates, truncated
 
 
@@ -207,7 +208,7 @@ def validate_html_selector(selector: str) -> None:
     """Check custom syntax in an executor before doing a network request."""
     try:
         soupsieve.compile(selector)
-    except soupsieve.SelectorSyntaxError as err:
+    except (soupsieve.SelectorSyntaxError, NotImplementedError, RecursionError, ValueError) as err:
         raise ValueError("Invalid CSS selector. Check its syntax.") from err
 
 
@@ -219,7 +220,7 @@ def _selected_html_tag(
 ) -> tuple[Tag, int]:
     try:
         matches = soup.select(selector)
-    except soupsieve.SelectorSyntaxError as err:
+    except (soupsieve.SelectorSyntaxError, NotImplementedError, RecursionError, ValueError) as err:
         raise ValueError("Invalid CSS selector. Check its syntax.") from err
     if expected_match_count is not None and len(matches) != expected_match_count:
         raise ValueError(
@@ -227,9 +228,7 @@ def _selected_html_tag(
             "Repair the selection to avoid reading a different element."
         )
     if index < 0 or index >= len(matches):
-        raise KeyError(
-            f"Selector {selector!r} returned {len(matches)} elements; index {index} is unavailable"
-        )
+        raise KeyError(f"Selector returned {len(matches)} elements. Index {index} is unavailable.")
     return matches[index], len(matches)
 
 
@@ -295,7 +294,10 @@ def _reduce(items: list[Any], entity: WebDataEntityConfig) -> Any:
                 field = resolve_json_pointer(item, entity.filter_path)
             except KeyError:
                 continue
-            if str(field) == entity.filter_value:
+            if isinstance(field, (dict, list)):
+                continue
+            actual = json.dumps(field) if field is None or isinstance(field, bool) else str(field)
+            if actual == entity.filter_value:
                 filtered.append(item)
         items = filtered
     op = entity.operation
@@ -351,8 +353,10 @@ def extract_json_entities(data: Any, entities: list[WebDataEntityConfig]) -> Ext
             if attributes:
                 result.attributes[entity.key] = attributes
             result.values[entity.key] = value
-        except (KeyError, TypeError, ValueError, OverflowError) as err:
-            result.extraction_errors[entity.key] = str(err)
+        except (KeyError, TypeError, ValueError, OverflowError, RecursionError) as err:
+            result.extraction_errors[entity.key] = (
+                str(err.args[0]) if isinstance(err, KeyError) else str(err)
+            )
     return result
 
 
@@ -374,7 +378,7 @@ def _page_value(soup: BeautifulSoup, entity: WebDataEntityConfig) -> Any:
     )
     if entity.embedded_path is not None:
         try:
-            data = json.loads(str(selected.string or ""))
+            data = load_json(str(selected.string or ""))
         except (ValueError, RecursionError) as err:
             raise ValueError("This element does not contain valid JSON.") from err
         return _json_value(data, entity, entity.embedded_path)
@@ -392,7 +396,9 @@ def extract_html_entities(
         try:
             result.values[entity.key] = _page_value(soup, entity)
         except (KeyError, TypeError, ValueError, OverflowError, RecursionError) as err:
-            result.extraction_errors[entity.key] = str(err)
+            result.extraction_errors[entity.key] = (
+                str(err.args[0]) if isinstance(err, KeyError) else str(err)
+            )
     return result
 
 
@@ -434,7 +440,7 @@ def discover_page_data(html: str) -> list[dict[str, Any]]:
                 )
             else:
                 try:
-                    document = json.loads(str(tag.string or ""))
+                    document = load_json(str(tag.string or ""))
                     candidates, _ = discover_json_candidates(document)
                 except (ValueError, RecursionError):
                     continue

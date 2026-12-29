@@ -12,7 +12,9 @@ from custom_components.web_data_assistant.client import (
     WebDataConnectionError,
     WebDataResponseError,
     dated_url,
+    request_headers_for,
 )
+from custom_components.web_data_assistant.urls import display_origin
 
 
 @pytest.mark.parametrize(
@@ -94,3 +96,34 @@ def test_date_tokens_use_local_day_and_never_evaluate_code():
         assert dated_url("https://example.test/{yyyy}/{mm}/{dd}?date={today}&x={unknown}") == (
             "https://example.test/2026/12/31?date=2026-12-31&x={unknown}"
         )
+
+
+@pytest.mark.parametrize(
+    ("address", "expected"),
+    [
+        ("https://login:key@host.test:9443/key/in/path?query#fragment", "https://host.test:9443"),
+        ("http://[::1]:8000/private", "http://[::1]:8000"),
+        ("https://host.test\\private", ""),
+        ("https://host.test:invalid/key", ""),
+        ("https://host.test/\nsecret", ""),
+        ("http://[bad", ""),
+    ],
+)
+def test_origin_only(address, expected):
+    assert display_origin(address) == expected
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [
+        {"X-Key": "abc\r\nOther: value"},
+        {"X-Key": "abc\x01secret"},
+        {"X-Key": "first", "x-key": "second"},
+        {"Content-Length": "3"},
+        {"Transfer-Encoding": "chunked"},
+    ],
+)
+def test_bad_request_headers_are_rejected_without_echoing_values(headers):
+    with pytest.raises(WebDataResponseError) as err:
+        request_headers_for("POST", headers, "{}", "auto")
+    assert "secret" not in str(err.value)

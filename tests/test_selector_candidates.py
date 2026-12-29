@@ -1,10 +1,12 @@
 """Mutation regressions for generated scrape selectors (no Home Assistant needed)."""
+
 from __future__ import annotations
 
 import importlib.util
-from pathlib import Path
 import sys
 import unittest
+from pathlib import Path
+from unittest.mock import patch
 
 from bs4 import BeautifulSoup
 
@@ -35,13 +37,17 @@ class SelectorTests(unittest.TestCase):
         self.assertEqual(choice.index, 0)
         self.assertNotEqual(choice.selector, "a")
         after = '<nav><a>New</a><a>Nav</a></nav><section id="weather"><div><div><a>19°C</a></div></div></section>'
-        self.assertEqual(BeautifulSoup(after, "html.parser").select(choice.selector)[choice.index].text, "19°C")
+        self.assertEqual(
+            BeautifulSoup(after, "html.parser").select(choice.selector)[choice.index].text, "19°C"
+        )
 
     def test_attribute_identity_survives_card_reordering(self):
         before = '<section data-testid="carlow"><span itemprop="temperature">14</span></section><section data-testid="cork"><span itemprop="temperature">14</span></section>'
         choice = self.recommend(before, '[data-testid="carlow"] span')[0]
         after = '<section data-testid="cork"><span itemprop="temperature">18</span></section><section data-testid="carlow"><span itemprop="temperature">12</span></section>'
-        self.assertEqual(BeautifulSoup(after, "html.parser").select(choice.selector)[choice.index].text, "12")
+        self.assertEqual(
+            BeautifulSoup(after, "html.parser").select(choice.selector)[choice.index].text, "12"
+        )
 
     def test_identical_tags_use_identity_not_markup_equality(self):
         soup = BeautifulSoup("<a>Same</a><a>Same</a><a>Same</a>", "html.parser")
@@ -52,11 +58,17 @@ class SelectorTests(unittest.TestCase):
             self.assertIs(soup.select(choices[0].selector)[choices[0].index], target)
 
     def test_ids_and_classes_are_css_escaped(self):
-        self.assertEqual(self.recommend('<span id="reading:temp">42</span>', '[id="reading:temp"]')[0].selector, r"#reading\:temp")
+        self.assertEqual(
+            self.recommend('<span id="reading:temp">42</span>', '[id="reading:temp"]')[0].selector,
+            r"#reading\:temp",
+        )
         self.recommend('<span class="reading:temp °unit">42</span>', "span")
 
     def test_duplicate_ids_are_not_treated_as_unique(self):
-        soup = BeautifulSoup('<section id="dup"><a>Same</a></section><section id="dup"><a>Same</a></section>', "html.parser")
+        soup = BeautifulSoup(
+            '<section id="dup"><a>Same</a></section><section id="dup"><a>Same</a></section>',
+            "html.parser",
+        )
         choice = selectors.selector_candidates(soup, soup.find_all("a")[1])[0]
         self.assertIs(soup.select(choice.selector)[choice.index], soup.find_all("a")[1])
         self.assertNotEqual(choice.stability, "strong")
@@ -73,7 +85,10 @@ class SelectorTests(unittest.TestCase):
             self.assertNotIn("ABC", choice.selector)
 
     def test_class_combinations_can_disambiguate(self):
-        choices = self.recommend('<span class="reading temperature">14</span><span class="reading humidity">80</span><div class="temperature">15</div>', "span.temperature")
+        choices = self.recommend(
+            '<span class="reading temperature">14</span><span class="reading humidity">80</span><div class="temperature">15</div>',
+            "span.temperature",
+        )
         self.assertEqual(choices[0].match_count, 1)
         self.assertNotEqual(choices[0].stability, "fragile")
 
@@ -85,13 +100,18 @@ class SelectorTests(unittest.TestCase):
         self.assertEqual(choice.stability, "moderate")
 
     def test_reordered_identical_markup_all_candidates_reselect_exact_node(self):
-        soup = BeautifulSoup('<section id="current"><a class="link">Same</a><a class="link">Same</a></section>', "html.parser")
+        soup = BeautifulSoup(
+            '<section id="current"><a class="link">Same</a><a class="link">Same</a></section>',
+            "html.parser",
+        )
         target = soup.find_all("a")[1]
         for candidate in selectors.selector_candidates(soup, target):
             self.assertIs(soup.select(candidate.selector)[candidate.index], target)
 
     def test_output_is_deterministic_and_does_not_modify_document(self):
-        soup = BeautifulSoup('<section id="current"><a class="reading temperature">14</a></section>', "html.parser")
+        soup = BeautifulSoup(
+            '<section id="current"><a class="reading temperature">14</a></section>', "html.parser"
+        )
         before = str(soup)
         choices = selectors.selector_candidates(soup, soup.a)
         self.assertEqual(choices, selectors.selector_candidates(soup, soup.a))
@@ -99,11 +119,29 @@ class SelectorTests(unittest.TestCase):
         self.assertNotIn("score", choices[0].as_dict())
 
     def test_attribute_quotes_and_backslashes_round_trip(self):
-        self.recommend('<span data-testid=\'a"b\\c\'>42</span>', "span")
+        self.recommend("<span data-testid='a\"b\\c'>42</span>", "span")
 
     def test_limits_pathological_class_lists(self):
-        markup = '<section id="current"><a class="' + " ".join(f"class-{i}" for i in range(100)) + '">14</a></section>'
+        markup = (
+            '<section id="current"><a class="'
+            + " ".join(f"class-{i}" for i in range(100))
+            + '">14</a></section>'
+        )
         self.recommend(markup, "a")
+
+    def test_large_page_search_shares_a_bounded_document_scan_budget(self):
+        markup = "".join(
+            f'<section id="town-{i}"><span class="value group-{i}">12</span></section>'
+            for i in range(500)
+        )
+        soup = BeautifulSoup(markup, "html.parser")
+        generator = selectors.SelectorGenerator(soup, large=True)
+        targets = soup.find_all("span")[-50:]
+        with patch.object(soup, "select", wraps=soup.select) as document_query:
+            choices = [generator.candidates(target)[0] for target in targets]
+            self.assertLessEqual(document_query.call_count, 7)
+        for choice, target in zip(choices, targets, strict=True):
+            self.assertIs(soup.select(choice.selector)[choice.index], target)
 
 
 if __name__ == "__main__":

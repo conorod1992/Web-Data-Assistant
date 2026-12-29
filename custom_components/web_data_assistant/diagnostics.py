@@ -7,7 +7,6 @@ from typing import Any
 from homeassistant.core import HomeAssistant
 
 from . import WebDataAssistantConfigEntry
-from .client import display_origin
 from .const import (
     CONF_ENTITIES,
     CONF_FAILURE_MODE,
@@ -20,6 +19,7 @@ from .const import (
     CONF_URL,
     CONF_VERIFY_SSL,
 )
+from .urls import display_origin
 
 
 async def async_get_config_entry_diagnostics(

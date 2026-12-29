@@ -7,11 +7,13 @@ from typing import Any
 from homeassistant.components.sensor import (
     RestoreSensor,
     SensorDeviceClass,
+    SensorEntity,
     SensorStateClass,
 )
-from homeassistant.const import MAX_LENGTH_STATE_STATE
+from homeassistant.const import MAX_LENGTH_STATE_STATE, EntityCategory
 from homeassistant.core import HomeAssistant, State
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from . import WebDataAssistantConfigEntry
 from .const import (
@@ -21,7 +23,7 @@ from .const import (
     VALUE_TIMESTAMP,
 )
 from .coordinator import WebDataCoordinator
-from .entity import WebDataEntity
+from .entity import WebDataEntity, source_device
 from .models import WebDataEntityConfig
 from .values import convert_value
 
@@ -40,11 +42,57 @@ async def async_setup_entry(
 ) -> None:
     """Set up Web Data Assistant sensors for a config entry."""
     coordinator = entry.runtime_data
-    async_add_entities(
+    sensors = [
         WebDataSensor(coordinator, entry, entity_config)
         for entity_config in coordinator.entity_configs
         if entity_config.platform == "sensor"
-    )
+    ]
+    async_add_entities([*sensors, SourceStatusSensor(coordinator, entry)])
+
+
+class SourceStatusSensor(CoordinatorEntity[WebDataCoordinator], SensorEntity):
+    """Report errors while HA suppresses unavailable readings' extra attributes."""
+
+    _attr_has_entity_name = True
+    _attr_translation_key = "source_status"
+    _attr_device_class = SensorDeviceClass.ENUM
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_options = ["ok", "source_error", "extraction_error"]
+
+    def __init__(self, coordinator: WebDataCoordinator, entry: WebDataAssistantConfigEntry):
+        super().__init__(coordinator)
+        # Reading IDs use an underscore separator, including for user-supplied keys.
+        self._attr_unique_id = f"{entry.entry_id}:source_status"
+        self._attr_device_info = source_device(entry)
+
+    @property
+    def available(self) -> bool:
+        """A failed refresh is a valid status."""
+        return True
+
+    @property
+    def native_value(self) -> str:
+        if not self.coordinator.last_update_success:
+            return "source_error"
+        if self.coordinator.data and self.coordinator.data.extraction_errors:
+            return "extraction_error"
+        return "ok"
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Keep private selector and path details in the admin panel only."""
+        if self.native_value == "source_error":
+            return {"source_error": self.coordinator.last_source_error or "Request failed."}
+        if self.native_value == "extraction_error":
+            return {
+                "extraction_error": "Check the path, selector or value type in Web Data Assistant.",
+                "affected_sensors": [
+                    config.name
+                    for config in self.coordinator.entity_configs
+                    if self.coordinator.extraction_error_for(config.key)
+                ],
+            }
+        return {}
 
 
 class WebDataSensor(WebDataEntity, RestoreSensor):
@@ -60,9 +108,9 @@ class WebDataSensor(WebDataEntity, RestoreSensor):
         self._attr_native_unit_of_measurement = config.unit
         if config.value_type in (VALUE_DATE, VALUE_TIMESTAMP):
             self._attr_device_class = SensorDeviceClass(config.value_type)
-        elif config.device_class:
+        elif config.device_class and config.device_class in SensorDeviceClass:
             self._attr_device_class = SensorDeviceClass(config.device_class)
-        if config.state_class:
+        if config.state_class and config.state_class in SensorStateClass:
             self._attr_state_class = SensorStateClass(config.state_class)
 
     async def _restore_native(self, state: State) -> Any:

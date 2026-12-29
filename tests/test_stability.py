@@ -1,5 +1,6 @@
 """Regression tests at the Home Assistant boundary."""
 
+import asyncio
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -255,3 +256,157 @@ async def test_preview_validation_and_runtime_use_same_conversion(hass, hass_ws_
         bad_meta = await call(client, 4, "create_source", **source(entities=[dict(TEMP, unit="")]))
         assert not bad_meta["success"]
         assert fetch.await_count == 2
+
+
+async def test_manual_refresh_does_not_race_an_edit(hass, hass_ws_client):
+    """WebSocket changes cannot overlap a source reload or silently drop a click."""
+    started, release = asyncio.Event(), asyncio.Event()
+
+    async def delayed(*args, **kwargs):
+        started.set()
+        await release.wait()
+        return response()
+
+    with patch(FETCH, new=AsyncMock(return_value=response())) as fetch:
+        entry = await setup(hass)
+        first = await hass_ws_client(hass)
+        second = await hass_ws_client(hass)
+        fetch.side_effect = delayed
+        task = asyncio.create_task(call(first, 1, "refresh_source", entry_id=entry.entry_id))
+        try:
+            async with asyncio.timeout(5):
+                await started.wait()
+                result = await call(second, 1, "delete_source", entry_id=entry.entry_id)
+            assert result["error"]["code"] == "busy"
+            assert hass.config_entries.async_get_entry(entry.entry_id) is entry
+        finally:
+            release.set()
+            result = await task
+        assert result["success"]
+        assert (await call(second, 2, "refresh_source", entry_id=entry.entry_id))["success"]
+
+
+async def test_date_rollover_invalidates_conditional_headers(hass):
+    day1 = "https://example.test/2026-12-31"
+    day2 = "https://example.test/2027-01-01"
+    sample = response()
+    sample.etag = '"yesterday"'
+    sample.last_modified = "Thu, 31 Dec 2026 10:00:00 GMT"
+    with (
+        patch(FETCH, new=AsyncMock(return_value=sample)) as fetch,
+        patch(
+            "custom_components.web_data_assistant.coordinator.dated_url",
+            side_effect=[day1, day1, day2],
+        ),
+    ):
+        entry = await setup(hass, url="https://example.test/{today}")
+        await entry.runtime_data.async_refresh()
+        assert fetch.await_args.kwargs["etag"] == sample.etag
+        assert fetch.await_args.kwargs["last_modified"] == sample.last_modified
+        await entry.runtime_data.async_refresh()
+        assert fetch.await_args.args[0] == day2
+        assert fetch.await_args.kwargs["etag"] is None
+        assert fetch.await_args.kwargs["last_modified"] is None
+
+
+async def test_preview_bounds_object_and_scalar_discovery(hass, hass_ws_client):
+    assert await async_setup_component(hass, DOMAIN, {})
+    client = await hass_ws_client(hass)
+    large = {str(i): {"reading": i, "rows": [i]} for i in range(6000)}
+    with patch(
+        FETCH, new=AsyncMock(return_value=FetchResponse(200, "application/json", "", large))
+    ):
+        msg = await call(client, 1, "preview_json", url="https://example.test/data")
+    assert msg["success"]
+    preview = msg["result"]
+    assert preview["truncated"]
+    assert len(preview["values"]) == 250
+    assert len(preview["root_fields"]) == 250
+    assert preview["object_nodes"][0]["truncated"]
+    assert sum(len(node["fields"]) for node in preview["object_nodes"]) <= 1000
+    assert len(preview["arrays"]) <= 100
+
+
+@pytest.mark.parametrize(
+    ("code", "reason"), [(401, "unauthorized"), (403, "forbidden"), (404, "not_found")]
+)
+async def test_native_flow_explains_http_errors(hass, code, reason):
+    flow = await hass.config_entries.flow.async_init(DOMAIN, context={"source": "user"})
+    await hass.config_entries.flow.async_configure(
+        flow["flow_id"], {"source_name": "Station", "source_type": "json"}
+    )
+    with patch(FETCH, new=AsyncMock(side_effect=WebDataConnectionError("Error", status=code))):
+        form = await hass.config_entries.flow.async_configure(
+            flow["flow_id"], {"url": "https://example.test", "method": "GET", "verify_ssl": True}
+        )
+    assert form["step_id"] == "source"
+    assert form["errors"] == {"base": reason}
+
+
+@pytest.mark.parametrize(
+    "entity",
+    [
+        dict(TEMP, path="/bad~2path"),
+        dict(TEMP, path="bad-non-pointer"),
+        dict(TEMP, optional_attributes=["unknown"]),
+        dict(TEMP, device_class="timestamp"),
+        dict(TEMP, unit=""),
+        dict(TEMP, value_type="binary", unit="°C"),
+        dict(TEMP, state_class="total_increasing"),
+        dict(TEMP, operation="first", filter_path="/name"),
+        dict(TEMP, operation="count", item_path="/temp"),
+        dict(TEMP, filter_value="Dublin", filter_path="/name"),
+    ],
+)
+async def test_offline_edits_cannot_bypass_configuration_checks(hass, hass_ws_client, entity):
+    with patch(FETCH, new=AsyncMock(return_value=response())) as fetch:
+        entry = await setup(hass)
+        client = await hass_ws_client(hass)
+        msg = await call(
+            client,
+            1,
+            "update_source",
+            entry_id=entry.entry_id,
+            save_unverified=True,
+            **source(entities=[entity]),
+        )
+        assert not msg["success"], msg
+        assert entry.data["entities"] == [TEMP]
+        fetch.assert_awaited_once()
+
+
+async def test_diagnostic_entity_keeps_errors_available_without_exposing_extractions(
+    hass, hass_ws_client
+):
+    with patch(FETCH, new=AsyncMock(return_value=response())) as fetch:
+        entry = await setup(
+            hass,
+            failure_mode="unavailable",
+            entities=[dict(TEMP, attributes={"station": "/secret-field"})],
+        )
+        client = await hass_ws_client(hass)
+        card = (await call(client, 1, "list_sources"))["result"]["sources"][0]
+        status = card["status_entity_id"]
+        reading = entity_id(hass, entry)
+        assert hass.states.get(reading).state == "unavailable"
+        diag = hass.states.get(status)
+        assert diag.state == "extraction_error"
+        assert diag.attributes["extraction_error"]
+        assert diag.attributes["affected_sensors"] == ["Weather"]
+        assert "secret" not in str(diag)
+        fetch.side_effect = WebDataConnectionError("Source returned HTTP 401")
+        await entry.runtime_data.async_refresh()
+        diag = hass.states.get(status)
+        assert diag.state == "source_error"
+        assert "401" in diag.attributes["source_error"]
+        assert "extraction_error" not in diag.attributes
+        fetch.side_effect = None
+        fetch.return_value = response(**{"secret-field": "Dublin"})
+        await entry.runtime_data.async_refresh()
+        diag = hass.states.get(status)
+        assert diag.state == "ok"
+        assert "source_error" not in diag.attributes
+        assert hass.states.get(reading).state == "14.6"
+        await entry.runtime_data.async_refresh()
+        assert hass.states.get(status) is diag
+        assert fetch.await_count == 4

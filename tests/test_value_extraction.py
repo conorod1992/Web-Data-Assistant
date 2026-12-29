@@ -48,6 +48,7 @@ def test_numeric_cleanup(raw, unit, fmt, expected):
         None,
         True,
         "12 °F",
+        "22%",
         "1e999",
         "123 45",
         float("inf"),
@@ -220,3 +221,37 @@ def test_optional_attributes_are_omitted_and_reserved_names_aliased():
     }
     config.optional_attributes.clear()
     assert "station" in extract_json_entities(data, [config]).extraction_errors
+
+
+def test_empty_and_structured_list_results_never_become_text_states_by_accident():
+    first = Entity("x", "First", path="", operation="first")
+    count = Entity("n", "Count", path="", operation="count", value_type="number")
+    for rows in [[], [{"ok": 1}]]:
+        result = extract_json_entities(rows, [first, count])
+        assert result.values == {"n": len(rows)}
+        assert "x" in result.extraction_errors
+
+
+def test_filter_matches_json_booleans_and_skips_missing_fields():
+    entity = Entity(
+        "x",
+        "Match",
+        path="",
+        operation="unique",
+        filter_path="/active",
+        filter_value="true",
+        item_path="/value",
+    )
+    result = extract_json_entities(
+        [{}, {"active": False}, {"active": True, "value": "Switched"}], [entity]
+    )
+    assert result.values == {"x": "Switched"}
+
+
+def test_nonfinite_embedded_data_fails_safely():
+    html = '<script type="application/json">{"reading":NaN}</script>'
+    assert discover_page_data(html) == []
+    reading = Entity("x", "Price", selector="script", embedded_path="/reading", value_type="number")
+    result = extract_html_entities(html, [reading])
+    assert "x" in result.extraction_errors
+    assert "NaN" not in result.extraction_errors["x"]

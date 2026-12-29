@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from functools import wraps
 from typing import Any
 
@@ -11,7 +12,7 @@ from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
-from .client import WebDataError, display_origin
+from .client import WebDataError
 from .const import (
     BODY_FORMATS,
     CONF_ATTRIBUTES,
@@ -36,20 +37,72 @@ from .const import (
     DEFAULT_SCAN_INTERVAL_MINUTES,
     DEFAULT_VERIFY_SSL,
     DOMAIN,
-    FAILURE_KEEP_LAST,
     MAX_RESPONSE_BYTES,
     METHOD_GET,
     SOURCE_JSON,
 )
 from .coordinator import WebDataCoordinator
 from .models import WebDataEntityConfig
-from .websocket import (
-    _COMMON_FIELDS,
-    _ENTITY_SCHEMA,
-    _check_config,
-    _non_empty_text,
-    _verify_sample,
+from .source import (
+    ENTITY_SCHEMA,
+    SOURCE_FIELDS,
+    check_config,
+    non_empty_text,
+    source_data,
+    verify_sample,
 )
+from .urls import display_origin
+
+_LOGGER = logging.getLogger(__name__)
+
+
+async def _reload(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    """Treat an exception during reload like a failed setup without leaking request data."""
+    try:
+        return await hass.config_entries.async_reload(entry.entry_id)
+    except Exception as err:
+        _LOGGER.warning("Source reload failed (%s)", type(err).__name__)
+        return False
+
+
+async def _apply_change(hass: HomeAssistant, entry: ConfigEntry, **changes: Any) -> str | None:
+    """Keep title, data and options together until the edited entry has loaded."""
+    previous = {"title": entry.title, "data": dict(entry.data), "options": dict(entry.options)}
+    registry = er.async_get(hass)
+    original_ids = {
+        row.entity_id for row in er.async_entries_for_config_entry(registry, entry.entry_id)
+    }
+    hass.config_entries.async_update_entry(entry, **changes)
+    committed = False
+    try:
+        committed = await _reload(hass, entry)
+    finally:
+        # Also undo the persistent change if HA cancels the reload during shutdown.
+        if not committed:
+            hass.config_entries.async_update_entry(entry, **previous)
+
+    if committed:
+        return None
+
+    recovered = await _reload(hass, entry)
+    if recovered:
+        previous_keys = {
+            (config.platform, f"{entry.entry_id}_{config.key}")
+            for config in map(WebDataEntityConfig.from_dict, previous["data"][CONF_ENTITIES])
+        }
+        previous_keys.add(("sensor", f"{entry.entry_id}:source_status"))
+        for row in er.async_entries_for_config_entry(registry, entry.entry_id):
+            if (
+                row.platform == DOMAIN
+                and row.entity_id not in original_ids
+                and (row.domain, row.unique_id) not in previous_keys
+            ):
+                registry.async_remove(row.entity_id)
+        return "Home Assistant could not load the change. The previous settings were restored."
+    return (
+        "The previous settings were restored, but the source could not be reloaded. "
+        "Check Home Assistant's logs before trying again."
+    )
 
 
 def _exclusive_change(handler):
@@ -156,6 +209,9 @@ def _entry_snapshot(hass: HomeAssistant, entry: ConfigEntry) -> dict[str, Any]:
     ]
     return {
         "sensors": sensors,
+        "status_entity_id": registry.async_get_entity_id(
+            "sensor", DOMAIN, f"{entry.entry_id}:source_status"
+        ),
         "entry_id": entry.entry_id,
         "title": entry.title,
         "state": entry.state.value,
@@ -216,34 +272,9 @@ def _editable_source(entry: ConfigEntry) -> dict[str, Any]:
 
 async def _validate_update(hass: HomeAssistant, msg: dict[str, Any]) -> None:
     """Always validate the definition. Allow explicit offline edits only."""
-    await _check_config(hass, msg)
+    await check_config(hass, msg)
     if not msg.get("save_unverified"):
-        await _verify_sample(hass, msg)
-
-
-def _updated_entry_data(msg: dict[str, Any]) -> dict[str, Any]:
-    """Build persisted config-entry data from an edit message."""
-    data: dict[str, Any] = {
-        CONF_SOURCE_NAME: msg[CONF_SOURCE_NAME],
-        CONF_SOURCE_TYPE: msg[CONF_SOURCE_TYPE],
-        CONF_URL: msg[CONF_URL],
-        CONF_METHOD: msg.get(CONF_METHOD, METHOD_GET),
-        CONF_HEADERS: msg.get(CONF_HEADERS, {}),
-        CONF_VERIFY_SSL: msg.get(CONF_VERIFY_SSL, DEFAULT_VERIFY_SSL),
-        CONF_SCAN_INTERVAL: msg.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL_MINUTES),
-        CONF_FAILURE_MODE: msg.get(CONF_FAILURE_MODE, DEFAULT_FAILURE_MODE),
-        CONF_LONG_TEXT_POLICY: msg.get(CONF_LONG_TEXT_POLICY, DEFAULT_LONG_TEXT_POLICY),
-        CONF_ENTITIES: msg[CONF_ENTITIES],
-    }
-    if "body_format" in msg:
-        data["body_format"] = msg["body_format"]
-    if payload := msg.get(CONF_PAYLOAD):
-        data[CONF_PAYLOAD] = payload
-    if msg.get(CONF_FAILURE_MODE, DEFAULT_FAILURE_MODE) == FAILURE_KEEP_LAST and (
-        stale := msg.get(CONF_MAX_STALE_MINUTES)
-    ):
-        data[CONF_MAX_STALE_MINUTES] = stale
-    return data
+        await verify_sample(hass, msg)
 
 
 @websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/list_sources"})
@@ -288,22 +319,7 @@ async def websocket_get_source(
         vol.Required("type"): f"{DOMAIN}/update_source",
         vol.Required("entry_id"): str,
         vol.Optional("save_unverified", default=False): bool,
-        vol.Required(CONF_SOURCE_NAME): vol.All(str, _non_empty_text, vol.Length(max=100)),
-        vol.Required(CONF_SOURCE_TYPE): vol.In(["json", "scrape"]),
-        vol.Required(CONF_ENTITIES): vol.All([_ENTITY_SCHEMA], vol.Length(min=1, max=100)),
-        vol.Optional(CONF_SCAN_INTERVAL, default=DEFAULT_SCAN_INTERVAL_MINUTES): vol.All(
-            vol.Coerce(int), vol.Range(min=1, max=1440)
-        ),
-        vol.Optional(CONF_FAILURE_MODE, default=DEFAULT_FAILURE_MODE): vol.In(
-            ["unavailable", "keep_last"]
-        ),
-        vol.Optional(CONF_MAX_STALE_MINUTES): vol.All(
-            vol.Coerce(int), vol.Range(min=1, max=525600)
-        ),
-        vol.Optional(CONF_LONG_TEXT_POLICY, default=DEFAULT_LONG_TEXT_POLICY): vol.In(
-            ["truncate", "attribute_only", "unavailable"]
-        ),
-        **_COMMON_FIELDS,
+        **SOURCE_FIELDS,
     }
 )
 @websocket_api.require_admin
@@ -333,9 +349,6 @@ async def websocket_update_source(
 
     old_keys = identities(entry.data.get(CONF_ENTITIES, []))
     new_keys = identities(msg[CONF_ENTITIES])
-    old_title = entry.title
-    old_data = dict(entry.data)
-    old_options = dict(entry.options)
 
     new_options = dict(entry.options)
     for key in (
@@ -346,25 +359,14 @@ async def websocket_update_source(
     ):
         new_options.pop(key, None)
 
-    hass.config_entries.async_update_entry(
+    if error := await _apply_change(
+        hass,
         entry,
         title=msg[CONF_SOURCE_NAME],
-        data=_updated_entry_data(msg),
+        data=source_data(msg),
         options=new_options,
-    )
-    if not await hass.config_entries.async_reload(entry.entry_id):
-        hass.config_entries.async_update_entry(
-            entry,
-            title=old_title,
-            data=old_data,
-            options=old_options,
-        )
-        await hass.config_entries.async_reload(entry.entry_id)
-        connection.send_error(
-            msg["id"],
-            "reload_failed",
-            "Home Assistant could not reload the edited source; previous settings were restored",
-        )
+    ):
+        connection.send_error(msg["id"], "reload_failed", error)
         return
 
     registry = er.async_get(hass)
@@ -383,8 +385,8 @@ async def _validate_replacement_entity(
 ) -> None:
     """Validate one replacement without requiring sibling entities to work."""
     draft = {**entry.data, CONF_ENTITIES: [entity]}
-    await _check_config(hass, draft)
-    await _verify_sample(hass, draft)
+    await check_config(hass, draft)
+    await verify_sample(hass, draft)
 
 
 @websocket_api.websocket_command(
@@ -477,20 +479,11 @@ async def websocket_repair_entity(
         connection.send_error(msg["id"], "validation_failed", str(err))
         return
 
-    old_data = dict(entry.data)
     new_data = dict(entry.data)
     entities[entity_index] = replacement
     new_data[CONF_ENTITIES] = entities
-    hass.config_entries.async_update_entry(entry, data=new_data)
-
-    if not await hass.config_entries.async_reload(entry.entry_id):
-        hass.config_entries.async_update_entry(entry, data=old_data)
-        await hass.config_entries.async_reload(entry.entry_id)
-        connection.send_error(
-            msg["id"],
-            "reload_failed",
-            "Home Assistant could not reload the repaired sensor; previous settings were restored",
-        )
+    if error := await _apply_change(hass, entry, data=new_data):
+        connection.send_error(msg["id"], "reload_failed", error)
         return
 
     connection.send_result(
@@ -511,6 +504,7 @@ async def websocket_repair_entity(
 )
 @websocket_api.require_admin
 @websocket_api.async_response
+@_exclusive_change
 async def websocket_refresh_source(
     hass: HomeAssistant,
     connection: websocket_api.ActiveConnection,
@@ -565,9 +559,9 @@ async def websocket_delete_source(
 _RECIPE = vol.Schema(
     {
         vol.Required("version"): 1,
-        vol.Required(CONF_SOURCE_NAME): vol.All(str, _non_empty_text, vol.Length(max=100)),
+        vol.Required(CONF_SOURCE_NAME): vol.All(str, non_empty_text, vol.Length(max=100)),
         vol.Required(CONF_SOURCE_TYPE): vol.In(["json", "scrape"]),
-        vol.Required(CONF_ENTITIES): vol.All([_ENTITY_SCHEMA], vol.Length(min=1, max=100)),
+        vol.Required(CONF_ENTITIES): vol.All([ENTITY_SCHEMA], vol.Length(min=1, max=100)),
         vol.Required(CONF_METHOD): vol.In(["GET", "POST"]),
         vol.Required("body_format"): vol.In(BODY_FORMATS),
         vol.Required(CONF_SCAN_INTERVAL): vol.All(int, vol.Range(min=1, max=1440)),
@@ -624,7 +618,7 @@ async def websocket_import_source(
     draft.pop("version")
     try:
         # A custom Content-Type is sensitive request metadata to re-enter later.
-        await _check_config(hass, {**draft, "body_format": "auto"})
+        await check_config(hass, {**draft, "body_format": "auto"})
     except (ValueError, WebDataError) as err:
         connection.send_error(msg["id"], "invalid_recipe", str(err))
         return

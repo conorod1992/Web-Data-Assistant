@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from unittest.mock import AsyncMock, patch
 
+import pytest
 from homeassistant.core import HomeAssistant
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
@@ -55,7 +56,9 @@ def _entry() -> MockConfigEntry:
     )
 
 
+@pytest.mark.parametrize("failure", ["false", "exception", "both_reloads"])
 async def test_update_source_restores_previous_config_when_reload_fails(
+    failure: str,
     hass: HomeAssistant,
     hass_ws_client,
 ) -> None:
@@ -79,6 +82,8 @@ async def test_update_source_restores_previous_config_when_reload_fails(
         async def reload_with_first_failure(entry_id: str) -> bool:
             nonlocal reload_calls
             reload_calls += 1
+            if failure == "both_reloads" or (failure == "exception" and reload_calls == 1):
+                raise RuntimeError("sensitive failed reload")
             if reload_calls == 1:
                 return False
             return await real_reload(entry_id)
@@ -114,6 +119,10 @@ async def test_update_source_restores_previous_config_when_reload_fails(
 
     assert message["success"] is False
     assert message["error"]["code"] == "reload_failed"
+    assert "sensitive" not in str(message)
+    assert ("Check Home Assistant's logs" in message["error"]["message"]) is (
+        failure == "both_reloads"
+    )
     restored = hass.config_entries.async_get_entry(entry.entry_id)
     assert restored is not None
     assert restored.title == original_title
