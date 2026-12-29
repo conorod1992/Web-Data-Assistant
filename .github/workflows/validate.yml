@@ -182,7 +182,7 @@ jobs:
         env:
           WDA_BROWSER: "1"
 
-      - name: Upgrade saved entries and registries from 0.2.0 and 0.6.0
+      - name: Upgrade saved entries and registries from 0.2.0, 0.6.0 and 0.6.1
         run: python ci/ha_smoke.py
         env:
           WDA_UPGRADE: "1"

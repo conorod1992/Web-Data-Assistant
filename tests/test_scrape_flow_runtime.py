@@ -11,9 +11,7 @@ from homeassistant.data_entry_flow import FlowResultType
 from custom_components.web_data_assistant.const import (
     CONF_ENTITIES,
     CONF_FAILURE_MODE,
-    CONF_HEADERS,
     CONF_INDEX,
-    CONF_METHOD,
     CONF_SCAN_INTERVAL,
     CONF_SEARCH_TEXT,
     CONF_SELECTOR,
@@ -21,10 +19,8 @@ from custom_components.web_data_assistant.const import (
     CONF_SOURCE_TYPE,
     CONF_URL,
     CONF_VALUE_TYPE,
-    CONF_VERIFY_SSL,
     DOMAIN,
     FAILURE_UNAVAILABLE,
-    METHOD_GET,
     SOURCE_SCRAPE,
     VALUE_TEXT,
 )
@@ -68,9 +64,6 @@ async def test_guided_scrape_flow_finds_visible_text_and_persists_selector(
             result["flow_id"],
             {
                 CONF_URL: "https://example.test/status",
-                CONF_METHOD: METHOD_GET,
-                CONF_HEADERS: "",
-                CONF_VERIFY_SSL: True,
             },
         )
 

@@ -74,9 +74,6 @@ async def test_guided_json_config_flow_persists_selected_value(
             result["flow_id"],
             {
                 CONF_URL: "https://example.test/weather.json",
-                CONF_METHOD: METHOD_GET,
-                CONF_HEADERS: "",
-                CONF_VERIFY_SSL: True,
             },
         )
 
@@ -148,9 +145,6 @@ async def test_config_flow_rejects_invalid_source_url(hass: HomeAssistant) -> No
             result["flow_id"],
             {
                 CONF_URL: "file:///tmp/data.json",
-                CONF_METHOD: METHOD_GET,
-                CONF_HEADERS: "",
-                CONF_VERIFY_SSL: True,
             },
         )
 

@@ -226,6 +226,11 @@ async def check_setup(hass, url, port):
             if mode == "json_values":
                 retry = await submit(path, {"url": url + "/expired"}, "source")
                 assert retry["errors"] == {"base": "unauthorized"}
+            if mode == "json_full":
+                options = await submit(path, {"url": target, "connection_options": True}, "connection")
+                assert {field["name"] for field in options["data_schema"]} == {
+                    "url", "method", "headers", "payload", "verify_ssl"
+                }
             await submit(path, {"url": target}, "scrape_search" if page else "json_mode")
             if page:
                 await submit(path, {"search_text": "  £12.99  "}, "scrape_value")

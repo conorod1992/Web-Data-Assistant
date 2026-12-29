@@ -13,6 +13,7 @@ from homeassistant.helpers.selector import (
     SelectOptionDict,
     SelectSelector,
     SelectSelectorConfig,
+    SelectSelectorMode,
     TextSelector,
     TextSelectorConfig,
     TextSelectorType,
@@ -95,9 +96,10 @@ class WebDataAssistantConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                         vol.Strip,
                         vol.Length(min=1, max=100),
                     ),
-                    vol.Required(CONF_SOURCE_TYPE, default=SOURCE_JSON): SelectSelector(
+                    vol.Required(CONF_SOURCE_TYPE, default=SOURCE_SCRAPE): SelectSelector(
                         SelectSelectorConfig(
-                            options=[SOURCE_JSON, SOURCE_SCRAPE],
+                            options=[SOURCE_SCRAPE, SOURCE_JSON],
+                            mode=SelectSelectorMode.LIST,
                             translation_key="source_type",
                         )
                     ),
@@ -106,12 +108,27 @@ class WebDataAssistantConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         )
 
     async def async_step_source(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
-        """Collect connection details and test the source."""
+        """Ask for an address before exposing optional request settings."""
+        return await self._async_connect(user_input, advanced=False)
+
+    async def async_step_connection(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Only show headers, POST and certificate options on request."""
+        return await self._async_connect(user_input, advanced=True)
+
+    async def _async_connect(
+        self, user_input: dict[str, Any] | None, *, advanced: bool
+    ) -> ConfigFlowResult:
         errors: dict[str, str] = {}
         if user_input is not None:
+            user_input = dict(user_input)
             url = str(user_input.get(CONF_URL, "")).strip()
             if not self._is_http_url(url):
                 errors[CONF_URL] = "invalid_url"
+            elif user_input.pop("connection_options", False):
+                self._source[CONF_URL] = url
+                return await self.async_step_connection()
 
             try:
                 headers = self._parse_headers(user_input.get(CONF_HEADERS, ""))
@@ -119,6 +136,9 @@ class WebDataAssistantConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 errors[CONF_HEADERS] = "invalid_headers"
 
             if not errors:
+                user_input.setdefault(CONF_METHOD, METHOD_GET)
+                user_input.setdefault(CONF_VERIFY_SSL, DEFAULT_VERIFY_SSL)
+                self._source.pop(CONF_PAYLOAD, None)
                 self._source.update(user_input)
                 self._source[CONF_URL] = url
                 self._source[CONF_HEADERS] = headers
@@ -157,13 +177,14 @@ class WebDataAssistantConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     else:
                         return await self.async_step_scrape_search()
 
-        return self.async_show_form(
-            step_id="source",
-            data_schema=vol.Schema(
+        fields = {
+            vol.Required(
+                CONF_URL, description={"suggested_value": self._source.get(CONF_URL, "")}
+            ): TextSelector(TextSelectorConfig(type=TextSelectorType.URL)),
+        }
+        if advanced:
+            fields.update(
                 {
-                    vol.Required(CONF_URL): TextSelector(
-                        TextSelectorConfig(type=TextSelectorType.URL)
-                    ),
                     vol.Required(CONF_METHOD, default=METHOD_GET): SelectSelector(
                         SelectSelectorConfig(options=[METHOD_GET, METHOD_POST])
                     ),
@@ -171,7 +192,13 @@ class WebDataAssistantConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     vol.Optional(CONF_PAYLOAD): TextSelector(TextSelectorConfig(multiline=True)),
                     vol.Required(CONF_VERIFY_SSL, default=DEFAULT_VERIFY_SSL): bool,
                 }
-            ),
+            )
+        else:
+            fields[vol.Optional("connection_options", default=False)] = bool
+
+        return self.async_show_form(
+            step_id="connection" if advanced else "source",
+            data_schema=vol.Schema(fields),
             errors=errors,
         )
 
@@ -223,9 +250,9 @@ class WebDataAssistantConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             for candidate in self._json_candidates
         ]
         limit_note = (
-            "Only the first 250 scalar values are shown."
+            "Only the first 250 readings are shown."
             if self._json_truncated
-            else "All discovered scalar values are shown."
+            else "All available readings are shown."
         )
         return self.async_show_form(
             step_id="json_values",

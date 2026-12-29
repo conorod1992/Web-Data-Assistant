@@ -41,6 +41,8 @@ class WebDataCoordinator(DataUpdateCoordinator[ExtractionResult]):
         self.entry = entry
         self.client = WebDataClient(hass)
         self.last_successful_update: datetime | None = None
+        # Kept off entity state so unchanged polls do not create Recorder writes.
+        self.last_checked: datetime | None = None
         self.last_source_error: str | None = None
         self._failures = 0
         self._issues: set[str] = set()
@@ -98,6 +100,7 @@ class WebDataCoordinator(DataUpdateCoordinator[ExtractionResult]):
 
     async def _async_update_data(self) -> ExtractionResult:
         """Fetch and extract all configured values."""
+        self.last_checked = dt_util.utcnow()
         source_type = self.entry.data[CONF_SOURCE_TYPE]
         method = self.entry.data.get(CONF_METHOD, METHOD_GET)
         url = dated_url(self.entry.data[CONF_URL])

@@ -235,6 +235,9 @@ def _entry_snapshot(hass: HomeAssistant, entry: ConfigEntry) -> dict[str, Any]:
         "extraction_error_count": extraction_error_count,
         "extraction_issues": extraction_issues,
         "last_successful_update": last_successful_update,
+        "last_checked": (
+            coordinator.last_checked.isoformat() if coordinator and coordinator.last_checked else None
+        ),
     }
 
 

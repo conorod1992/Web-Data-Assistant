@@ -110,6 +110,23 @@ async def test_preview_bounds_root_scalars_arrays_and_oversize_fields(api):
     assert [f["name"] for f in result["root_fields"]] == ["empty", "rows"]
 
 
+async def test_visual_filters_do_not_use_abbreviated_or_normalised_values(api):
+    row = {
+        "name": "Dublin",
+        "id": 123,
+        "blank": "",
+        "text": "Dublin  Airport",
+        "long": "x" * 1000 + "private tail",
+        "bool": True,
+        "temp": 14.6,
+        "absent": None,
+    }
+    with patch(FETCH, return_value=FetchResponse(200, "application/json", "", [row])):
+        result = await api("preview_json", url=URL)
+    assert [r["path"] for r in result["values"] if r["filterable"]] == ["/0/name", "/0/id"]
+    assert "private tail" not in str(result)
+
+
 async def test_invalid_preview_and_aborted_creation_do_not_create_entries(hass, api):
     with patch(FETCH, return_value=JSON) as fetch:
         message = await api("preview_value", entity=ENTITY, value="N/A", error="invalid_value")
@@ -140,6 +157,7 @@ async def test_unloaded_entries_and_invalid_imports_never_contact_a_url(hass, ap
     with patch(FETCH) as fetch:
         (source,) = (await api("list_sources"))["sources"]
         assert not source["source_available"] and source["last_successful_update"] is None
+        assert source["last_checked"] is None
         assert "hidden-path" not in str(source)
         recipe = await api("export_source", entry_id=entry.entry_id)
         recipe["entities"][0]["path"] = "not-a-pointer"

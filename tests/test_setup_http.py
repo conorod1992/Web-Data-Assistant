@@ -50,9 +50,23 @@ async def submit(hass, hass_client):
 
 async def test_full_document_retries_and_posts_headers(hass, submit):
     """Malformed inputs redisplay a valid form. A good retry stores a single document."""
-    await submit("source", {"source_name": "  Station  ", "source_type": "json"})
+    simple = await submit("source", {"source_name": "  Station  ", "source_type": "json"})
+    assert [f["name"] for f in simple["data_schema"]] == ["url", "connection_options"]
+    with patch(FETCH) as fetch:
+        advanced = await submit("connection", {"url": URL, "connection_options": True})
+        fetch.assert_not_awaited()
+    assert [f["name"] for f in advanced["data_schema"]] == [
+        "url",
+        "method",
+        "headers",
+        "payload",
+        "verify_ssl",
+    ]
+    assert advanced["data_schema"][0]["description"]["suggested_value"] == URL
     for bad in ("[]", "{"):
-        await submit("source", {"url": URL, "headers": bad}, errors={"headers": "invalid_headers"})
+        await submit(
+            "connection", {"url": URL, "headers": bad}, errors={"headers": "invalid_headers"}
+        )
     data = {"url": URL, "method": "POST", "payload": '{"q":1}', "headers": '{"X-Test":5}'}
     with patch(FETCH) as fetch:
         for status, error in [
@@ -62,12 +76,12 @@ async def test_full_document_retries_and_posts_headers(hass, submit):
             (500, "cannot_connect"),
         ]:
             fetch.side_effect = WebDataConnectionError("private", status=status)
-            await submit("source", data, errors={"base": error})
+            await submit("connection", data, errors={"base": error})
         fetch.side_effect = WebDataResponseError("invalid JSON")
-        await submit("source", data, errors={"base": "cannot_connect"})
+        await submit("connection", data, errors={"base": "cannot_connect"})
         fetch.side_effect = None
         fetch.return_value = FetchResponse(200, "application/json", "{}", {})
-        await submit("source", data, errors={"base": "no_json_values"})
+        await submit("connection", data, errors={"base": "no_json_values"})
         fetch.return_value = FetchResponse(200, "application/json", '{"n":1}', {"n": 1})
         await submit("json_mode", data)
         assert fetch.await_args.kwargs["headers"] == {"X-Test": "5"}
@@ -82,11 +96,12 @@ async def test_full_document_retries_and_posts_headers(hass, submit):
         {"key": "full_response", "name": "Station", "path": "", "value_type": "json"}
     ]
     assert "max_stale_minutes" not in entry.data
+    assert "connection_options" not in entry.data
     assert entry.data["payload"] == '{"q":1}'
 
 
 async def test_scrape_retry_disambiguation_and_duplicate(hass, submit):
-    await submit("source", {"source_name": "Store", "source_type": "scrape"})
+    await submit("source", {"source_name": "Store"})
     html = "<div>In stock</div><div>In stock</div><p>£12.50</p>"
     with patch(FETCH, return_value=FetchResponse(200, "text/html", html)):
         await submit("scrape_search", {"url": URL})
@@ -103,6 +118,38 @@ async def test_scrape_retry_disambiguation_and_duplicate(hass, submit):
         await submit("scrape_value", {"match": "1"})
         await submit("scrape_value", {"sensor_name": "Again"}, errors={"base": "duplicate_value"})
     assert not hass.config_entries.async_entries(DOMAIN)
+
+
+async def test_connection_retry_does_not_replay_removed_headers_or_body(submit):
+    await submit("source", {"source_name": "Station", "source_type": "json"})
+    with patch(FETCH) as fetch:
+        await submit(
+            "source", {"url": "bad", "connection_options": True}, errors={"url": "invalid_url"}
+        )
+        await submit("connection", {"url": URL, "connection_options": True})
+        fetch.assert_not_called()
+        fetch.side_effect = WebDataConnectionError("private", status=401)
+        await submit(
+            "connection",
+            {
+                "url": URL,
+                "headers": '{"Authorization":"old"}',
+                "method": "POST",
+                "payload": "old body",
+                "verify_ssl": False,
+            },
+            errors={"base": "unauthorized"},
+        )
+        fetch.side_effect = None
+        fetch.return_value = FetchResponse(200, "application/json", "1", 1)
+        await submit("json_mode", {"url": URL + "/fixed"})
+        assert fetch.await_args.kwargs == {
+            "method": "GET",
+            "headers": {},
+            "payload": None,
+            "verify_ssl": True,
+            "parse_json": True,
+        }
 
 
 async def test_json_selection_name_collisions_and_type_inference(hass, submit):

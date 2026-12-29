@@ -26,14 +26,16 @@ try {
   await waitForBrandLayout(brand);
   await brand.click();
   await page.getByRole("textbox", { name: /^Name/ }).fill("Native station");
+  await text("In a data link from a service");
   await click("Submit");
-  await page.getByRole("textbox", { name: /^URL/ }).fill(url);
+  await expect(page.getByText("Request method", { exact: true })).toHaveCount(0);
+  await page.getByRole("textbox", { name: /^Web address/ }).fill(url);
   await click("Submit");
   await text("Choose individual values");
   await text("open — yes");
   await expect(page.getByRole("checkbox", { name: /open .*yes/i })).toBeChecked();
   await click("Submit");
-  await expect(page.getByText("Refresh and failure behaviour", { exact: true })).toBeVisible();
+  await expect(page.getByText("Updates and connection problems", { exact: true })).toBeVisible();
   await click("Submit");
   await click("Skip and finish");
   await page.locator('a[href*="/config/integrations/integration/web_data_assistant"]').click();

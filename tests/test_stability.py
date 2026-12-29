@@ -93,11 +93,14 @@ async def test_identical_polls_and_304_do_not_trigger_state_changes(hass):
         eid = entity_id(hass, entry)
         before = hass.states.get(eid)
         first = entry.runtime_data.last_successful_update
+        checked = entry.runtime_data.last_checked
         await entry.runtime_data.async_refresh()
         fetch.return_value = FetchResponse(304, "", "", not_modified=True)
         await entry.runtime_data.async_refresh()
         assert hass.states.get(eid) is before
         assert entry.runtime_data.last_successful_update > first
+        assert entry.runtime_data.last_checked > checked
+        assert "last_checked" not in before.attributes
         assert "last_successful_update" not in before.attributes
 
 
@@ -337,7 +340,7 @@ async def test_native_flow_explains_http_errors(hass, code, reason):
     )
     with patch(FETCH, new=AsyncMock(side_effect=WebDataConnectionError("Error", status=code))):
         form = await hass.config_entries.flow.async_configure(
-            flow["flow_id"], {"url": "https://example.test", "method": "GET", "verify_ssl": True}
+            flow["flow_id"], {"url": "https://example.test"}
         )
     assert form["step_id"] == "source"
     assert form["errors"] == {"base": reason}
