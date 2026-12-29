@@ -107,7 +107,8 @@ async def test_json_entry_sets_up_real_sensor(hass: HomeAssistant) -> None:
     assert state is not None
     assert state.state == "14.6"
     assert state.attributes["source_available"] is True
-    assert "last_successful_update" in state.attributes
+    assert "last_successful_update" not in state.attributes
+    assert entry.runtime_data.last_successful_update is not None
 
 
 async def test_unreachable_source_loads_unavailable_sensor(hass: HomeAssistant) -> None:
@@ -144,7 +145,7 @@ async def test_keep_last_survives_runtime_source_outage(hass: HomeAssistant) -> 
         initial = hass.states.get(entity_id)
         assert initial is not None
         assert initial.state == "14.6"
-        last_success = initial.attributes["last_successful_update"]
+        last_success = entry.runtime_data.last_successful_update.isoformat()
 
         fetch.side_effect = WebDataConnectionError("The request timed out")
         await entry.runtime_data.async_request_refresh()

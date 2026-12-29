@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 DOMAIN = "web_data_assistant"
-PLATFORMS = ["sensor"]
+PLATFORMS = ["sensor", "binary_sensor"]
 
 CONF_SOURCE_TYPE = "source_type"
 CONF_SOURCE_NAME = "source_name"
@@ -46,6 +46,14 @@ VALUE_TEXT = "text"
 VALUE_NUMBER = "number"
 VALUE_BOOLEAN = "boolean"
 VALUE_JSON = "json"
+VALUE_BINARY = "binary"
+VALUE_DATE = "date"
+VALUE_TIMESTAMP = "timestamp"
+
+NUMBER_FORMATS = ("auto", "decimal_dot", "decimal_comma")
+LIST_OPERATIONS = ("first", "last", "unique", "count", "min", "max", "sum", "average")
+NUMERIC_OPERATIONS = ("count", "min", "max", "sum", "average")
+BODY_FORMATS = ("auto", "json", "form", "text", "custom")
 
 DEFAULT_SCAN_INTERVAL_MINUTES = 5
 DEFAULT_REQUEST_TIMEOUT = 20

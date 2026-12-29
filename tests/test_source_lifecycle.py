@@ -124,7 +124,7 @@ async def test_get_source_returns_full_config_only_on_explicit_admin_request(
     list_message = await client.receive_json()
     assert list_message["success"] is True
     assert list_message["result"]["sources"][0]["url"] == (
-        "https://example.test/data.json"
+        "https://example.test"
     )
 
     await client.send_json(

@@ -2,30 +2,30 @@
 
 from __future__ import annotations
 
+from functools import wraps
 from typing import Any
-from urllib.parse import urlsplit, urlunsplit
 
 import voluptuous as vol
-
 from homeassistant.components import websocket_api
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
-from .client import WebDataClient, WebDataError
+from .client import WebDataError, display_origin
 from .const import (
+    BODY_FORMATS,
     CONF_ATTRIBUTES,
     CONF_ENTITIES,
     CONF_FAILURE_MODE,
     CONF_HEADERS,
+    CONF_INDEX,
     CONF_LONG_TEXT_POLICY,
     CONF_MAX_STALE_MINUTES,
     CONF_METHOD,
-    CONF_INDEX,
     CONF_PATH,
     CONF_PAYLOAD,
-    CONF_SELECTOR,
     CONF_SCAN_INTERVAL,
+    CONF_SELECTOR,
     CONF_SOURCE_NAME,
     CONF_SOURCE_TYPE,
     CONF_URL,
@@ -42,27 +42,35 @@ from .const import (
     SOURCE_JSON,
 )
 from .coordinator import WebDataCoordinator
-from .extraction import extract_html_entities, resolve_json_pointer
 from .models import WebDataEntityConfig
 from .websocket import (
     _COMMON_FIELDS,
     _ENTITY_SCHEMA,
-    _fetch_kwargs,
+    _check_config,
     _non_empty_text,
-    _validate_entity_definitions,
+    _verify_sample,
 )
 
 
-def _safe_display_url(value: str) -> str:
-    """Return a URL suitable for UI display without credentials/query secrets."""
-    parts = urlsplit(value)
-    hostname = parts.hostname or ""
-    if ":" in hostname and not hostname.startswith("["):
-        hostname = f"[{hostname}]"
-    netloc = hostname
-    if parts.port is not None:
-        netloc = f"{netloc}:{parts.port}"
-    return urlunsplit((parts.scheme, netloc, parts.path or "/", "", ""))
+def _exclusive_change(handler):
+    """Prevent overlapping edits, repairs and removals during validation or rollback."""
+
+    @wraps(handler)
+    async def guarded(hass, connection, msg):
+        busy = hass.data[DOMAIN].setdefault("changing_entries", set())
+        entry_id = msg["entry_id"]
+        if entry_id in busy:
+            connection.send_error(
+                msg["id"], "busy", "Another change is in progress. Try again shortly."
+            )
+            return
+        busy.add(entry_id)
+        try:
+            await handler(hass, connection, msg)
+        finally:
+            busy.discard(entry_id)
+
+    return guarded
 
 
 def _find_entry(hass: HomeAssistant, entry_id: str) -> ConfigEntry | None:
@@ -77,7 +85,7 @@ def _find_entry(hass: HomeAssistant, entry_id: str) -> ConfigEntry | None:
     )
 
 
-def _entry_snapshot(entry: ConfigEntry) -> dict[str, Any]:
+def _entry_snapshot(hass: HomeAssistant, entry: ConfigEntry) -> dict[str, Any]:
     """Return non-sensitive management metadata for one source entry."""
     coordinator: WebDataCoordinator | None = None
     if entry.state == ConfigEntryState.LOADED:
@@ -96,8 +104,7 @@ def _entry_snapshot(entry: ConfigEntry) -> dict[str, Any]:
         if source_available and coordinator.data is not None:
             extraction_error_count = len(coordinator.data.extraction_errors)
             entities_by_key = {
-                str(entity.get("key")): entity
-                for entity in entry.data.get(CONF_ENTITIES, [])
+                str(entity.get("key")): entity for entity in entry.data.get(CONF_ENTITIES, [])
             }
             for key, error in coordinator.data.extraction_errors.items():
                 entity = entities_by_key.get(str(key), {})
@@ -108,18 +115,16 @@ def _entry_snapshot(entry: ConfigEntry) -> dict[str, Any]:
                         and entity.get(CONF_PATH) is not None
                         and not attributes
                     )
-                    or (
-                        entry.data.get(CONF_SOURCE_TYPE) != SOURCE_JSON
-                        and entity.get("selector")
-                    )
+                    or (entry.data.get(CONF_SOURCE_TYPE) != SOURCE_JSON and entity.get("selector"))
                 )
+                if entity.get("operation") or "embedded_path" in entity:
+                    repairable = False
                 if entry.data.get(CONF_SOURCE_TYPE) == SOURCE_JSON:
                     target_parts: list[str] = []
                     if entity.get(CONF_PATH) is not None:
                         target_parts.append(f"State path: {entity[CONF_PATH]}")
                     target_parts.extend(
-                        f"Attribute {name}: {path}"
-                        for name, path in attributes.items()
+                        f"Attribute {name}: {path}" for name, path in attributes.items()
                     )
                     target = " · ".join(target_parts) or "JSON extraction"
                 else:
@@ -137,12 +142,25 @@ def _entry_snapshot(entry: ConfigEntry) -> dict[str, Any]:
                     }
                 )
 
+    registry = er.async_get(hass)
+    sensors = [
+        {
+            "name": config.name,
+            "entity_id": registry.async_get_entity_id(
+                config.platform, DOMAIN, f"{entry.entry_id}_{config.key}"
+            ),
+        }
+        for config in (
+            WebDataEntityConfig.from_dict(item) for item in entry.data.get(CONF_ENTITIES, [])
+        )
+    ]
     return {
+        "sensors": sensors,
         "entry_id": entry.entry_id,
         "title": entry.title,
         "state": entry.state.value,
         "source_type": entry.data.get(CONF_SOURCE_TYPE),
-        "url": _safe_display_url(str(entry.data.get(CONF_URL, ""))),
+        "url": display_origin(str(entry.data.get(CONF_URL, ""))),
         "entity_count": len(entry.data.get(CONF_ENTITIES, [])),
         "scan_interval": entry.options.get(
             CONF_SCAN_INTERVAL,
@@ -174,6 +192,7 @@ def _editable_source(entry: ConfigEntry) -> dict[str, Any]:
         "method": entry.data.get(CONF_METHOD, METHOD_GET),
         "headers": entry.data.get(CONF_HEADERS, {}),
         "payload": entry.data.get(CONF_PAYLOAD),
+        "body_format": entry.data.get("body_format", "auto"),
         "verify_ssl": entry.data.get(CONF_VERIFY_SSL, DEFAULT_VERIFY_SSL),
         "scan_interval": entry.options.get(
             CONF_SCAN_INTERVAL,
@@ -196,34 +215,10 @@ def _editable_source(entry: ConfigEntry) -> dict[str, Any]:
 
 
 async def _validate_update(hass: HomeAssistant, msg: dict[str, Any]) -> None:
-    """Validate an edited source against a fresh response before applying it."""
-    source_type = msg[CONF_SOURCE_TYPE]
-    entities = msg[CONF_ENTITIES]
-    _validate_entity_definitions(source_type, entities)
-
-    client = WebDataClient(hass)
-    response = await client.async_fetch(
-        msg[CONF_URL],
-        **_fetch_kwargs(msg),
-        parse_json=source_type == SOURCE_JSON,
-    )
-    if source_type == SOURCE_JSON:
-        for entity in entities:
-            if CONF_PATH in entity:
-                resolve_json_pointer(response.json_data, str(entity[CONF_PATH]))
-            for path in entity.get(CONF_ATTRIBUTES, {}).values():
-                resolve_json_pointer(response.json_data, str(path))
-        return
-
-    entity_configs = [WebDataEntityConfig.from_dict(entity) for entity in entities]
-    validation_result = await hass.async_add_executor_job(
-        extract_html_entities,
-        response.text,
-        entity_configs,
-    )
-    if validation_result.extraction_errors:
-        first_key, first_error = next(iter(validation_result.extraction_errors.items()))
-        raise ValueError(f"{first_key}: {first_error}")
+    """Always validate the definition. Allow explicit offline edits only."""
+    await _check_config(hass, msg)
+    if not msg.get("save_unverified"):
+        await _verify_sample(hass, msg)
 
 
 def _updated_entry_data(msg: dict[str, Any]) -> dict[str, Any]:
@@ -237,24 +232,21 @@ def _updated_entry_data(msg: dict[str, Any]) -> dict[str, Any]:
         CONF_VERIFY_SSL: msg.get(CONF_VERIFY_SSL, DEFAULT_VERIFY_SSL),
         CONF_SCAN_INTERVAL: msg.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL_MINUTES),
         CONF_FAILURE_MODE: msg.get(CONF_FAILURE_MODE, DEFAULT_FAILURE_MODE),
-        CONF_LONG_TEXT_POLICY: msg.get(
-            CONF_LONG_TEXT_POLICY, DEFAULT_LONG_TEXT_POLICY
-        ),
+        CONF_LONG_TEXT_POLICY: msg.get(CONF_LONG_TEXT_POLICY, DEFAULT_LONG_TEXT_POLICY),
         CONF_ENTITIES: msg[CONF_ENTITIES],
     }
+    if "body_format" in msg:
+        data["body_format"] = msg["body_format"]
     if payload := msg.get(CONF_PAYLOAD):
         data[CONF_PAYLOAD] = payload
-    if (
-        msg.get(CONF_FAILURE_MODE, DEFAULT_FAILURE_MODE) == FAILURE_KEEP_LAST
-        and (stale := msg.get(CONF_MAX_STALE_MINUTES))
+    if msg.get(CONF_FAILURE_MODE, DEFAULT_FAILURE_MODE) == FAILURE_KEEP_LAST and (
+        stale := msg.get(CONF_MAX_STALE_MINUTES)
     ):
         data[CONF_MAX_STALE_MINUTES] = stale
     return data
 
 
-@websocket_api.websocket_command(
-    {vol.Required("type"): f"{DOMAIN}/list_sources"}
-)
+@websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/list_sources"})
 @websocket_api.require_admin
 @websocket_api.async_response
 async def websocket_list_sources(
@@ -266,7 +258,7 @@ async def websocket_list_sources(
     entries = hass.config_entries.async_entries(DOMAIN)
     connection.send_result(
         msg["id"],
-        {"sources": [_entry_snapshot(entry) for entry in entries]},
+        {"sources": [_entry_snapshot(hass, entry) for entry in entries]},
     )
 
 
@@ -295,9 +287,8 @@ async def websocket_get_source(
     {
         vol.Required("type"): f"{DOMAIN}/update_source",
         vol.Required("entry_id"): str,
-        vol.Required(CONF_SOURCE_NAME): vol.All(
-            str, _non_empty_text, vol.Length(max=100)
-        ),
+        vol.Optional("save_unverified", default=False): bool,
+        vol.Required(CONF_SOURCE_NAME): vol.All(str, _non_empty_text, vol.Length(max=100)),
         vol.Required(CONF_SOURCE_TYPE): vol.In(["json", "scrape"]),
         vol.Required(CONF_ENTITIES): vol.All([_ENTITY_SCHEMA], vol.Length(min=1, max=100)),
         vol.Optional(CONF_SCAN_INTERVAL, default=DEFAULT_SCAN_INTERVAL_MINUTES): vol.All(
@@ -317,6 +308,7 @@ async def websocket_get_source(
 )
 @websocket_api.require_admin
 @websocket_api.async_response
+@_exclusive_change
 async def websocket_update_source(
     hass: HomeAssistant,
     connection: websocket_api.ActiveConnection,
@@ -334,8 +326,13 @@ async def websocket_update_source(
         connection.send_error(msg["id"], "validation_failed", str(err))
         return
 
-    old_keys = {str(entity["key"]) for entity in entry.data.get(CONF_ENTITIES, [])}
-    new_keys = {str(entity["key"]) for entity in msg[CONF_ENTITIES]}
+    def identities(items):
+        return {
+            (config.platform, config.key) for config in map(WebDataEntityConfig.from_dict, items)
+        }
+
+    old_keys = identities(entry.data.get(CONF_ENTITIES, []))
+    new_keys = identities(msg[CONF_ENTITIES])
     old_title = entry.title
     old_data = dict(entry.data)
     old_options = dict(entry.options)
@@ -371,14 +368,12 @@ async def websocket_update_source(
         return
 
     registry = er.async_get(hass)
-    for key in old_keys - new_keys:
-        entity_id = registry.async_get_entity_id(
-            "sensor", DOMAIN, f"{entry.entry_id}_{key}"
-        )
+    for platform, key in old_keys - new_keys:
+        entity_id = registry.async_get_entity_id(platform, DOMAIN, f"{entry.entry_id}_{key}")
         if entity_id is not None:
             registry.async_remove(entity_id)
 
-    connection.send_result(msg["id"], _entry_snapshot(entry))
+    connection.send_result(msg["id"], _entry_snapshot(hass, entry))
 
 
 async def _validate_replacement_entity(
@@ -386,34 +381,10 @@ async def _validate_replacement_entity(
     entry: ConfigEntry,
     entity: dict[str, Any],
 ) -> None:
-    """Validate one replacement extraction without requiring sibling entities to work."""
-    source_type = entry.data[CONF_SOURCE_TYPE]
-    client = WebDataClient(hass)
-    response = await client.async_fetch(
-        entry.data[CONF_URL],
-        method=entry.data.get(CONF_METHOD, METHOD_GET),
-        headers=entry.data.get(CONF_HEADERS),
-        payload=entry.data.get(CONF_PAYLOAD),
-        verify_ssl=entry.data.get(CONF_VERIFY_SSL, DEFAULT_VERIFY_SSL),
-        parse_json=source_type == SOURCE_JSON,
-    )
-
-    if source_type == SOURCE_JSON:
-        path = entity.get(CONF_PATH)
-        if path is None or entity.get(CONF_ATTRIBUTES):
-            raise ValueError(
-                "This JSON sensor has multiple extraction paths; use Edit source to repair it"
-            )
-        resolve_json_pointer(response.json_data, str(path))
-        return
-
-    validation = await hass.async_add_executor_job(
-        extract_html_entities,
-        response.text,
-        [WebDataEntityConfig.from_dict(entity)],
-    )
-    if validation.extraction_errors:
-        raise ValueError(next(iter(validation.extraction_errors.values())))
+    """Validate one replacement without requiring sibling entities to work."""
+    draft = {**entry.data, CONF_ENTITIES: [entity]}
+    await _check_config(hass, draft)
+    await _verify_sample(hass, draft)
 
 
 @websocket_api.websocket_command(
@@ -421,14 +392,17 @@ async def _validate_replacement_entity(
         vol.Required("type"): f"{DOMAIN}/repair_entity",
         vol.Required("entry_id"): str,
         vol.Required("entity_key"): str,
-        vol.Optional(CONF_PATH): str,
-        vol.Optional("selector"): str,
+        vol.Optional(CONF_PATH): vol.All(str, vol.Length(max=2000)),
+        vol.Optional("selector"): vol.All(str, vol.Length(max=2000)),
         vol.Optional("index", default=0): vol.Coerce(int),
-        vol.Optional("expected_match_count"): vol.All(int, vol.Range(min=1, max=MAX_RESPONSE_BYTES)),
+        vol.Optional("expected_match_count"): vol.All(
+            int, vol.Range(min=1, max=MAX_RESPONSE_BYTES)
+        ),
     }
 )
 @websocket_api.require_admin
 @websocket_api.async_response
+@_exclusive_change
 async def websocket_repair_entity(
     hass: HomeAssistant,
     connection: websocket_api.ActiveConnection,
@@ -454,10 +428,19 @@ async def websocket_repair_entity(
         return
 
     replacement = dict(entities[entity_index])
+    if replacement.get("operation") or "embedded_path" in replacement:
+        connection.send_error(
+            msg["id"], "not_repairable", "Use Edit to change this list or embedded reading."
+        )
+        return
     source_type = entry.data.get(CONF_SOURCE_TYPE)
     if source_type == SOURCE_JSON:
         if "expected_match_count" in msg:
-            connection.send_error(msg["id"], "invalid_replacement", "Match-count guards apply only to web page sensors")
+            connection.send_error(
+                msg["id"],
+                "invalid_replacement",
+                "Match-count guards apply only to web page sensors",
+            )
             return
         if replacement.get(CONF_ATTRIBUTES):
             connection.send_error(
@@ -489,7 +472,6 @@ async def websocket_repair_entity(
             replacement["expected_match_count"] = msg["expected_match_count"]
 
     try:
-        _validate_entity_definitions(source_type, [replacement])
         await _validate_replacement_entity(hass, entry, replacement)
     except (WebDataError, KeyError, TypeError, ValueError) as err:
         connection.send_error(msg["id"], "validation_failed", str(err))
@@ -516,7 +498,7 @@ async def websocket_repair_entity(
         {
             "entry_id": entry.entry_id,
             "entity_key": msg["entity_key"],
-            "source": _entry_snapshot(entry),
+            "source": _entry_snapshot(hass, entry),
         },
     )
 
@@ -548,8 +530,10 @@ async def websocket_refresh_source(
         return
 
     coordinator: WebDataCoordinator = entry.runtime_data
-    await coordinator.async_request_refresh()
-    connection.send_result(msg["id"], _entry_snapshot(entry))
+    # A user action needs a completed sample. async_request_refresh may only
+    # enqueue one and return the previous snapshot during the cooldown.
+    await coordinator.async_refresh()
+    connection.send_result(msg["id"], _entry_snapshot(hass, entry))
 
 
 @websocket_api.websocket_command(
@@ -560,6 +544,7 @@ async def websocket_refresh_source(
 )
 @websocket_api.require_admin
 @websocket_api.async_response
+@_exclusive_change
 async def websocket_delete_source(
     hass: HomeAssistant,
     connection: websocket_api.ActiveConnection,
@@ -575,12 +560,85 @@ async def websocket_delete_source(
     connection.send_result(msg["id"], {"entry_id": entry.entry_id})
 
 
+# A recipe intentionally cannot include a request address, body, headers, TLS
+# override or entry identity. Import always opens a new, disconnected draft.
+_RECIPE = vol.Schema(
+    {
+        vol.Required("version"): 1,
+        vol.Required(CONF_SOURCE_NAME): vol.All(str, _non_empty_text, vol.Length(max=100)),
+        vol.Required(CONF_SOURCE_TYPE): vol.In(["json", "scrape"]),
+        vol.Required(CONF_ENTITIES): vol.All([_ENTITY_SCHEMA], vol.Length(min=1, max=100)),
+        vol.Required(CONF_METHOD): vol.In(["GET", "POST"]),
+        vol.Required("body_format"): vol.In(BODY_FORMATS),
+        vol.Required(CONF_SCAN_INTERVAL): vol.All(int, vol.Range(min=1, max=1440)),
+        vol.Required(CONF_FAILURE_MODE): vol.In(["keep_last", "unavailable"]),
+        vol.Required(CONF_LONG_TEXT_POLICY): vol.In(["truncate", "attribute_only", "unavailable"]),
+        vol.Required(CONF_MAX_STALE_MINUTES): vol.Any(
+            None, vol.All(int, vol.Range(min=1, max=525600))
+        ),
+    },
+    extra=vol.PREVENT_EXTRA,
+)
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/export_source",
+        vol.Required("entry_id"): str,
+    }
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def websocket_export_source(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Share extraction rules and preferences only, with no request credentials."""
+    entry = _find_entry(hass, msg["entry_id"])
+    if entry is None:
+        connection.send_error(msg["id"], "not_found", "Source was not found")
+        return
+    config = _editable_source(entry)
+    recipe = {str(key): config[str(key)] for key in _RECIPE.schema if str(key) != "version"}
+    recipe["version"] = 1
+    # Rebuild entity definitions from known fields rather than copying arbitrary
+    # future fields into a file that users may share publicly.
+    recipe[CONF_ENTITIES] = [
+        WebDataEntityConfig.from_dict(item).as_dict() for item in config[CONF_ENTITIES]
+    ]
+    connection.send_result(msg["id"], recipe)
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/import_source",
+        vol.Required("recipe"): _RECIPE,
+    }
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def websocket_import_source(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Check a shared recipe without fetching any URL or creating any entry."""
+    draft = dict(msg["recipe"])
+    draft.pop("version")
+    try:
+        # A custom Content-Type is sensitive request metadata to re-enter later.
+        await _check_config(hass, {**draft, "body_format": "auto"})
+    except (ValueError, WebDataError) as err:
+        connection.send_error(msg["id"], "invalid_recipe", str(err))
+        return
+    connection.send_result(msg["id"], {**draft, "url": "", "headers": {}, "verify_ssl": True})
+
+
 def async_register_management_commands(hass: HomeAssistant) -> None:
     """Register source-management WebSocket commands once."""
     domain_data = hass.data.setdefault(DOMAIN, {})
     if domain_data.get(DATA_MANAGEMENT_REGISTERED):
         return
 
+    websocket_api.async_register_command(hass, websocket_export_source)
+    websocket_api.async_register_command(hass, websocket_import_source)
     websocket_api.async_register_command(hass, websocket_list_sources)
     websocket_api.async_register_command(hass, websocket_get_source)
     websocket_api.async_register_command(hass, websocket_update_source)

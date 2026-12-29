@@ -7,7 +7,6 @@ from typing import Any
 from urllib.parse import urlsplit
 
 import voluptuous as vol
-
 from homeassistant import config_entries
 from homeassistant.config_entries import ConfigFlowResult
 from homeassistant.core import callback
@@ -54,6 +53,7 @@ from .const import (
 from .extraction import discover_json_candidates, find_html_text_matches
 from .frontend import async_register_frontend
 from .models import HtmlMatch, JsonCandidate, WebDataEntityConfig
+from .values import parse_number
 from .websocket import async_register_websocket_commands
 
 
@@ -72,9 +72,7 @@ class WebDataAssistantConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         self._search_text: str = ""
         self._pending_html_match: HtmlMatch | None = None
 
-    async def async_step_user(
-        self, user_input: dict[str, Any] | None = None
-    ) -> ConfigFlowResult:
+    async def async_step_user(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """Choose the kind of data source to create."""
         async_register_websocket_commands(self.hass)
         await async_register_frontend(self.hass)
@@ -107,9 +105,7 @@ class WebDataAssistantConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             ),
         )
 
-    async def async_step_source(
-        self, user_input: dict[str, Any] | None = None
-    ) -> ConfigFlowResult:
+    async def async_step_source(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """Collect connection details and test the source."""
         errors: dict[str, str] = {}
         if user_input is not None:
@@ -165,12 +161,8 @@ class WebDataAssistantConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     vol.Required(CONF_METHOD, default=METHOD_GET): SelectSelector(
                         SelectSelectorConfig(options=[METHOD_GET, METHOD_POST])
                     ),
-                    vol.Optional(CONF_HEADERS): TextSelector(
-                        TextSelectorConfig(multiline=True)
-                    ),
-                    vol.Optional(CONF_PAYLOAD): TextSelector(
-                        TextSelectorConfig(multiline=True)
-                    ),
+                    vol.Optional(CONF_HEADERS): TextSelector(TextSelectorConfig(multiline=True)),
+                    vol.Optional(CONF_PAYLOAD): TextSelector(TextSelectorConfig(multiline=True)),
                     vol.Required(CONF_VERIFY_SSL, default=DEFAULT_VERIFY_SSL): bool,
                 }
             ),
@@ -319,11 +311,7 @@ class WebDataAssistantConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         return self.async_show_form(
             step_id="scrape_match",
             data_schema=vol.Schema(
-                {
-                    vol.Required("match"): SelectSelector(
-                        SelectSelectorConfig(options=options)
-                    )
-                }
+                {vol.Required("match"): SelectSelector(SelectSelectorConfig(options=options))}
             ),
             description_placeholders={"count": str(len(options))},
         )
@@ -347,6 +335,10 @@ class WebDataAssistantConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             name = str(user_input.get("sensor_name", "")).strip()
             if not name:
                 errors["sensor_name"] = "required"
+            elif user_input.get(CONF_UNIT) and not self._valid_reading(
+                match.text, user_input[CONF_UNIT]
+            ):
+                errors[CONF_UNIT] = "invalid_number"
             elif any(
                 entity.get("selector") == match.selector
                 and int(entity.get("index", 0)) == match.index
@@ -360,7 +352,9 @@ class WebDataAssistantConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     selector=match.selector,
                     index=match.index,
                     unit=str(user_input.get(CONF_UNIT, "")).strip() or None,
-                    value_type=VALUE_TEXT,
+                    value_type=VALUE_NUMBER
+                    if str(user_input.get(CONF_UNIT, "")).strip()
+                    else VALUE_TEXT,
                 ).as_dict()
                 entities.append(entity)
                 self._source[CONF_ENTITIES] = entities
@@ -371,11 +365,7 @@ class WebDataAssistantConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     return await self.async_step_scrape_search()
                 return await self.async_step_behaviour()
 
-        default_name = (
-            self._source[CONF_SOURCE_NAME]
-            if not entities
-            else ""
-        )
+        default_name = self._source[CONF_SOURCE_NAME] if not entities else ""
         return self.async_show_form(
             step_id="scrape_value",
             data_schema=vol.Schema(
@@ -436,6 +426,14 @@ class WebDataAssistantConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         )
 
     @staticmethod
+    def _valid_reading(value: str, unit: str) -> bool:
+        try:
+            parse_number(value, unit.strip())
+        except ValueError:
+            return False
+        return True
+
+    @staticmethod
     def _parse_headers(value: str | dict[str, str]) -> dict[str, str]:
         """Parse optional JSON headers entered in the flow."""
         if isinstance(value, dict):
@@ -492,23 +490,20 @@ class WebDataAssistantConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 class WebDataAssistantOptionsFlow(config_entries.OptionsFlowWithReload):
     """Manage refresh and failure settings after setup."""
 
-    async def async_step_init(
-        self, user_input: dict[str, Any] | None = None
-    ) -> ConfigFlowResult:
+    async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """Manage Web Data Assistant options."""
         if user_input is not None:
-            if user_input.get(CONF_FAILURE_MODE) != FAILURE_KEEP_LAST:
-                user_input.pop(CONF_MAX_STALE_MINUTES, None)
-            elif not user_input.get(CONF_MAX_STALE_MINUTES):
-                user_input.pop(CONF_MAX_STALE_MINUTES, None)
+            if user_input.get(CONF_FAILURE_MODE) != FAILURE_KEEP_LAST or not user_input.get(
+                CONF_MAX_STALE_MINUTES
+            ):
+                # An explicit null overrides a limit inherited from entry.data.
+                user_input[CONF_MAX_STALE_MINUTES] = None
             return self.async_create_entry(data=user_input)
 
         defaults = {
             CONF_SCAN_INTERVAL: self.config_entry.options.get(
                 CONF_SCAN_INTERVAL,
-                self.config_entry.data.get(
-                    CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL_MINUTES
-                ),
+                self.config_entry.data.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL_MINUTES),
             ),
             CONF_FAILURE_MODE: self.config_entry.options.get(
                 CONF_FAILURE_MODE,

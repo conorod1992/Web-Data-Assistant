@@ -140,5 +140,5 @@ async def test_guided_scrape_flow_finds_visible_text_and_persists_selector(
     assert availability["name"] == "Availability"
     assert availability[CONF_SELECTOR] == "span.availability"
     assert availability[CONF_INDEX] == 0
-    assert availability[CONF_VALUE_TYPE] == VALUE_TEXT
+    assert availability[CONF_VALUE_TYPE] == "number"
     assert availability["unit"] == "%"

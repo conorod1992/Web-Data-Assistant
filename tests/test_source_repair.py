@@ -79,7 +79,7 @@ async def test_list_sources_reports_repairable_extraction_issue_without_secrets(
 
     assert message["success"] is True
     source = message["result"]["sources"][0]
-    assert source["url"] == "https://example.test/weather"
+    assert source["url"] == "https://example.test"
     assert source["extraction_error_count"] == 1
     assert source["extraction_issues"] == [
         {
