@@ -24,6 +24,8 @@ The Node tests cover the draft model, metadata, literal cURL parsing and date to
 
 The `guide*.spec.js` scenarios check the first-use language, visible controls, phone action bar, keyboard focus, draft preservation, error recovery, visual filters and handoff to the full editor. All five practice flows must finish without a website request or an additional HA command. The fixtures also check submitted definitions, including the original readings when adding to an existing connection.
 
+`tests_browser/accessibility.spec.js` runs axe-core on 13 panel states in each of two representative light and dark palettes. It covers the guide, a validation error, a selected reading, dashboard status cards, a repair and an edit. The tests require contrast checks to run and report each rule violation with its target. The checker is a development dependency and stays out of the shipped panel. Automated checks complement keyboard and small-screen tests. They cannot establish accessibility for every custom theme or replace testing with people who use assistive technology.
+
 ## Python tests
 
 Use Linux with Python 3.14 and a virtual environment. For Windows development, run the HA tests in WSL.

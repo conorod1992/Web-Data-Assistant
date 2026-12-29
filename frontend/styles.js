@@ -13,14 +13,16 @@ export const styles = css`
     background: var(--primary-background-color, #f5f7fa);
     color: var(--primary-text-color, #202933);
     font: 15px/1.5 var(--ha-font-family-body, Roboto, Arial, sans-serif);
-    --accent: color-mix(in srgb, var(--primary-color, #0079ad) 73%, var(--ink));
+    /* Pull text toward HA's foreground so it stays legible on tinted cards.
+       A filled action reverses the foreground and card surface in both themes. */
+    --accent: color-mix(in srgb, var(--primary-color, #0079ad) 57%, var(--ink));
     --ink: var(--primary-text-color, #202933);
-    --muted: var(--secondary-text-color, #586879);
+    --muted: color-mix(in srgb, var(--secondary-text-color, #586879) 77%, var(--ink));
     --line: var(--divider-color, #d7e0e8);
     --surface: var(--ha-card-background, var(--card-background-color, #fff));
-    --danger: color-mix(in srgb, var(--error-color, #b71c1c) 72%, var(--ink));
-    --warn: color-mix(in srgb, var(--warning-color, #965306) 60%, var(--ink));
-    --good: color-mix(in srgb, var(--success-color, #14704b) 70%, var(--ink));
+    --danger: color-mix(in srgb, var(--error-color, #b71c1c) 50%, var(--ink));
+    --warn: color-mix(in srgb, var(--warning-color, #965306) 45%, var(--ink));
+    --good: color-mix(in srgb, var(--success-color, #14704b) 50%, var(--ink));
     --tint: color-mix(in srgb, var(--accent) 8%, var(--surface));
   }
   * {
@@ -184,7 +186,7 @@ export const styles = css`
   }
   button.primary {
     background: var(--accent);
-    color: var(--text-primary-color, #fff);
+    color: var(--surface);
     border-color: transparent;
   }
   button.primary:hover {
