@@ -15,10 +15,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Set up Python 3.14
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v6
         with:
           python-version: "3.14"
 
@@ -26,7 +26,7 @@ jobs:
         run: python -m pip install beautifulsoup4==4.13.3
 
       - name: Compile Python sources
-        run: python -m compileall -q custom_components/web_data_assistant tests
+        run: python -m compileall -q custom_components/web_data_assistant tests ci
 
       - name: Validate JSON files
         shell: bash
@@ -36,11 +36,15 @@ jobs:
             python -m json.tool "${file}" >/dev/null
           done < <(find custom_components/web_data_assistant -name '*.json' -print0)
           python -m json.tool hacs.json >/dev/null
+          python -m json.tool frontend/package.json >/dev/null
 
       - name: Check frontend JavaScript syntax
         run: |
           for file in frontend/*.js custom_components/web_data_assistant/frontend/*.js; do
             node --input-type=module --check < "$file"
+          done
+          for file in ci/*.mjs ci/*.cjs tests_frontend/*.mjs tests_browser/*.js; do
+            node --check "$file"
           done
 
       - name: Run pure helper tests
@@ -49,14 +53,15 @@ jobs:
           python tests/test_selector_candidates.py -v
 
   browser:
-    name: Browser panel smoke tests
+    name: Shipped panel, Chromium and frontend coverage
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v6
         with:
           node-version: "24"
 
@@ -67,20 +72,39 @@ jobs:
         run: npm run check:build
 
       - name: Install Chromium
-        run: npx playwright install --with-deps chromium
+        run: npx playwright install --with-deps chromium --only-shell
 
-      - name: Run browser tests
-        run: npm run test:browser
+      - name: Test JavaScript helpers and the unmodified distribution
+        run: |
+          npm run test:unit
+          npm run test:browser -- --workers=3
+
+      - name: Measure frontend sources in Node and Chromium
+        run: npm run test:coverage -- --workers=3
+
+      - name: Check frontend coverage
+        if: ${{ !cancelled() }}
+        run: python3 ci/check_coverage.py browser
+
+      - name: Upload frontend coverage
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: frontend-coverage
+          path: coverage/browser/
+          if-no-files-found: error
+          retention-days: 14
 
   home-assistant:
-    name: Home Assistant runtime smoke tests
+    name: Home Assistant integration tests and Python coverage
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Set up Python 3.14
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v6
         with:
           python-version: "3.14"
           cache: pip
@@ -89,22 +113,42 @@ jobs:
       - name: Install Home Assistant test dependencies
         run: python -m pip install -r requirements-test.txt
 
-      - name: Run Home Assistant integration tests
-        run: python -m pytest -q tests
+      - name: Run the entire Python suite in one process
+        run: |
+          python -m pytest -q tests --cov=custom_components.web_data_assistant --cov-branch \
+            --cov-report=term-missing --cov-report=html:coverage/python/html \
+            --cov-report=json:coverage/python/coverage.json
+
+      - name: Check backend and config-flow coverage
+        if: ${{ !cancelled() }}
+        run: python ci/check_coverage.py python
+
+      - name: Upload Python coverage
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: python-coverage
+          path: coverage/python/
+          if-no-files-found: error
+          retention-days: 14
 
   cold-start:
-    name: HA ${{ matrix.ha }} with Scrape, Chromium and offline restarts
+    name: HA ${{ matrix.ha }} installation, Settings, Scrape and restarts
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        ha: ["2026.10.0", "2026.11.1", "2026.12.0"]
+        ha: ["2026.9.0", "2026.10.0", "2026.11.1", "2026.12.0"]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.14"
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: "24"
       - name: Resolve this integration alongside HA's own Scrape requirements
@@ -113,21 +157,42 @@ jobs:
           python ci/ha_requirements.py > "$RUNNER_TEMP/ha-extras.txt"
           python -m pip install -r "$RUNNER_TEMP/ha-extras.txt"
           python -m pip check
-      - name: Install Chromium
+      - name: Install Chromium and Home Assistant media dependencies
         run: |
           npm ci
           npx playwright install --with-deps chromium --only-shell
-      - name: Exercise the deployed panel and cold-start twice without the upstream
+          # Playwright refreshes the apt index. HA loads camera and FFmpeg
+          # while preparing the service descriptions for Settings.
+          sudo apt-get install -y --no-install-recommends ffmpeg libturbojpeg0
+      - name: Download the official HACS 2.0.5 release
+        if: matrix.ha == '2026.12.0'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download 2.0.5 --repo hacs/integration --pattern hacs.zip --dir "$RUNNER_TEMP"
+      - name: Install the candidate archive with HACS
+        if: matrix.ha == '2026.12.0'
+        run: |
+          python -m pip install aiogithubapi==26.0.0
+          python -m pip check
+          python ci/hacs_install.py "$RUNNER_TEMP/hacs.zip" "$RUNNER_TEMP/installed"
+          echo "WDA_COMPONENTS=$RUNNER_TEMP/installed/custom_components" >> "$GITHUB_ENV"
+
+      - name: Add an integration in Settings, configure, use the panel and restart offline twice
         run: python ci/ha_smoke.py
         env:
           WDA_BROWSER: "1"
+
+      - name: Upgrade saved entries and registries from 0.2.0 and 0.6.0
+        run: python ci/ha_smoke.py
+        env:
+          WDA_UPGRADE: "1"
 
   hassfest:
     name: Home Assistant hassfest
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Validate integration structure
         uses: home-assistant/actions/hassfest@master

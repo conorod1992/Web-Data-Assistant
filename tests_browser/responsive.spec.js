@@ -1,10 +1,4 @@
-const path = require("node:path");
-const { test, expect } = require("@playwright/test");
-
-const PANEL_SCRIPT = path.resolve(
-  __dirname,
-  "../custom_components/web_data_assistant/frontend/web-data-assistant-panel.js"
-);
+const { test, expect, PANEL_SCRIPT } = require("./fixtures");
 
 test("panel remains usable without horizontal overflow on a narrow viewport", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });

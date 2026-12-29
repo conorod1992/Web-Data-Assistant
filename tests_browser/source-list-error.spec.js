@@ -1,10 +1,4 @@
-const path = require("node:path");
-const { test, expect } = require("@playwright/test");
-
-const PANEL_SCRIPT = path.resolve(
-  __dirname,
-  "../custom_components/web_data_assistant/frontend/web-data-assistant-panel.js"
-);
+const { test, expect, PANEL_SCRIPT } = require("./fixtures");
 
 test("source-list failure does not block creating a new source", async ({ page }) => {
   await page.setContent("<web-data-assistant-panel></web-data-assistant-panel>");

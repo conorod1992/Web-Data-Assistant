@@ -1,0 +1,50 @@
+import { expect } from "@playwright/test";
+import { browser, page, errors, open, url } from "./ha_browser.mjs";
+
+// Use Settings as an administrator on a new install with no config entries.
+const click = (name) => page.getByRole("button", { name, exact: true }).click();
+const text = (name) => page.getByText(name, { exact: true }).click();
+
+async function waitForBrandLayout(locator) {
+  // HA 2026.9 and 2026.10 finish virtual list layout over two animation
+  // frames. Dismissing a still-rendering list rejects its layout promise.
+  await locator.waitFor({ state: "visible" });
+  await locator.evaluate(async () => {
+    await document.fonts.ready;
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  });
+}
+
+try {
+  await open("/config");
+  await text("Devices & services");
+  await click("Add integration");
+  const search = page.getByPlaceholder(/Search .*brand/i);
+  await waitForBrandLayout(search);
+  await search.fill("Web Data Assistant");
+  const brand = page.getByText("Web Data Assistant", { exact: true });
+  await waitForBrandLayout(brand);
+  await brand.click();
+  await page.getByRole("textbox", { name: /^Name/ }).fill("Native station");
+  await click("Submit");
+  await page.getByRole("textbox", { name: /^URL/ }).fill(url);
+  await click("Submit");
+  await text("Choose individual values");
+  await text("open — yes");
+  await expect(page.getByRole("checkbox", { name: /open .*yes/i })).toBeChecked();
+  await click("Submit");
+  await expect(page.getByText("Refresh and failure behaviour", { exact: true })).toBeVisible();
+  await click("Submit");
+  await click("Skip and finish");
+  await page.locator('a[href*="/config/integrations/integration/web_data_assistant"]').click();
+  await click("Configure");
+  const interval = page.getByRole("spinbutton", { name: /Update interval/ });
+  await expect(interval).toHaveValue("5");
+  await interval.fill("17");
+  await click("Submit");
+  await expect(interval).toBeHidden();
+  expect(errors).toEqual([]);
+  console.log("Settings → Add integration → Configure passed");
+} finally {
+  await browser.close();
+}

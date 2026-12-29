@@ -92,7 +92,7 @@ class WebDataAssistantConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 {
                     vol.Required(CONF_SOURCE_NAME): vol.All(
                         str,
-                        lambda value: value.strip(),
+                        vol.Strip,
                         vol.Length(min=1, max=100),
                     ),
                     vol.Required(CONF_SOURCE_TYPE, default=SOURCE_JSON): SelectSelector(
@@ -290,7 +290,7 @@ class WebDataAssistantConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 {
                     vol.Required(CONF_SEARCH_TEXT): vol.All(
                         str,
-                        lambda value: value.strip(),
+                        vol.Strip,
                         vol.Length(min=1, max=500),
                     )
                 }
@@ -378,7 +378,7 @@ class WebDataAssistantConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 {
                     vol.Required("sensor_name", default=default_name): vol.All(
                         str,
-                        lambda value: value.strip(),
+                        vol.Strip,
                         vol.Length(min=1, max=100),
                     ),
                     vol.Optional(CONF_UNIT): str,

@@ -1,10 +1,8 @@
-const path = require("node:path");
-const { test, expect } = require("@playwright/test");
-const SCRIPT = path.resolve(__dirname, "../custom_components/web_data_assistant/frontend/web-data-assistant-panel.js");
+const { test, expect, PANEL_SCRIPT } = require("./fixtures");
 
 async function mount(page, { attribute = null, delayed = false } = {}) {
   await page.setContent("<wda-selector-options></wda-selector-options>");
-  await page.addScriptTag({ path: SCRIPT });
+  await page.addScriptTag({ path: PANEL_SCRIPT });
   await page.evaluate(({ attr, wait }) => {
     window.__calls = [];
     window.__selections = [];
@@ -67,4 +65,64 @@ test("empty selectors and negative indexes do not send requests", async ({ page 
   await picker.getByRole("button", { name: "Test selector", exact: true }).click();
   await expect(picker.getByRole("alert")).toContainText("whole number starting at 0");
   expect(await page.evaluate(() => window.__calls)).toEqual([]);
+});
+
+test("custom attributes are trimmed and a late response cannot authorize a different request", async ({ page }) => {
+  const picker = await mount(page, { delayed: true });
+  await picker.locator("#custom-selector").fill("a");
+  await picker.locator("#custom-attribute").fill("  data-price  ");
+  await picker.locator("#test-selector").click();
+  await picker.evaluate((p) => {
+    p.testSelector();
+    p.useTestedSelector();
+    p.request = () => ({ url: "https://example.test/changed" });
+    window.__pending[0]();
+  });
+  await expect(picker.getByRole("alert")).toContainText("request settings changed");
+  expect(await page.evaluate(() => window.__calls.map((c) => c.attribute))).toEqual(["data-price"]);
+  expect(await page.evaluate(() => window.__selections)).toEqual([]);
+  await picker.locator("#custom-attribute").clear();
+  await picker.locator("#test-selector").click();
+  await page.evaluate(() => window.__pending[1]());
+  await expect(picker.locator("#use-selector")).toBeEnabled();
+  expect(await page.evaluate(() => window.__calls[1].attribute)).toBeUndefined();
+});
+
+test("a missing address or empty server error blocks the custom selector", async ({ page }) => {
+  const picker = await mount(page);
+  await picker.locator("#custom-selector").fill("p");
+  await picker.evaluate((p) => { p.request = () => ({ url: "" }); });
+  await picker.locator("#test-selector").click();
+  await expect(picker.getByRole("alert")).toContainText("Enter a page URL");
+  await picker.evaluate((p) => {
+    p.request = () => ({ url: "https://example.test/" });
+    p.hass.callWS = async () => { throw new Error(); };
+  });
+  await picker.locator("#test-selector").click();
+  await expect(picker.getByRole("alert")).toContainText("could not be tested");
+  await expect(picker.locator("#use-selector")).toBeDisabled();
+});
+
+test("empty values remain selectable without inventing match data", async ({ page }) => {
+  const picker = await mount(page);
+  await picker.evaluate((p) => {
+    p.hass.callWS = async () => ({ selector: "p", text: "", index: 0 });
+  });
+  await picker.locator("#custom-selector").fill("p");
+  await picker.locator("#test-selector").click();
+  await expect(picker.locator("#test-result")).toContainText("(Empty text)");
+  await expect(picker.locator("#test-result")).toContainText("match count unavailable");
+  await picker.locator("#use-selector").click();
+  expect(await page.evaluate(() => window.__selections[0].text)).toBe("");
+});
+
+test("an unconfigured picker can mount and detach before HA supplies a selection", async ({ page }) => {
+  await page.setContent("<wda-selector-options></wda-selector-options>");
+  await page.addScriptTag({ path: PANEL_SCRIPT });
+  const result = await page.locator("wda-selector-options").evaluate((picker) => {
+    const status = picker.describe(picker.currentCandidate());
+    picker.remove();
+    return status;
+  });
+  expect(result).toContain("Not assessed");
 });

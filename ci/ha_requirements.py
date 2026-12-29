@@ -21,7 +21,12 @@ manifests = [
     components / "tts",
     components / "ffmpeg",
     components / "hassio",
+    # HA's native Settings page also loads the RF and IR integration platforms.
+    components / "radio_frequency",
+    components / "infrared",
 ]
+# Enable aiohttp compression on a bare HA Core installation.
+print("isal==1.9.1")
 for folder in manifests:
     data = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
     for requirement in data.get("requirements", []):

@@ -5,4 +5,7 @@ __pycache__/
 node_modules/
 playwright-report/
 test-results/
+coverage/
+.coverage
+.coverage.*
 *.py[cod]
