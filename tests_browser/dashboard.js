@@ -1,3 +1,4 @@
+const { openEditor } = require("./fixtures");
 const { expect, PANEL_SCRIPT } = require("./fixtures");
 const button = (root, name) => root.getByRole("button", { name, exact: true });
 const field = (root, name) => root.getByLabel(name, { exact: true });
@@ -144,9 +145,9 @@ async function mount(page, options = {}) {
 }
 
 async function start(panel) {
-  await button(panel, "Add source").click();
+  await openEditor(panel);
   await field(panel, "Source name").fill("New source");
-  await field(panel, "URL").fill("https://example.test/ok");
+  await field(panel, "Website address").fill("https://example.test/ok");
 }
 
 module.exports = { mount, start, button, field, calls };

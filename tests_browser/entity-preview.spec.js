@@ -1,3 +1,4 @@
+const { openEditor } = require("./fixtures");
 const { test, expect, PANEL_SCRIPT } = require("./fixtures");
 
 async function mountPanel(page, { scrape = false } = {}) {
@@ -47,11 +48,11 @@ async function mountPanel(page, { scrape = false } = {}) {
 test("preview mirrors separate JSON sensor definitions and updates live", async ({ page }) => {
   await mountPanel(page);
   const shadow = page.locator("web-data-assistant-panel").locator(":scope");
-  await shadow.getByRole("button", { name: "Add source" }).click();
+  await openEditor(shadow);
 
   await shadow.getByLabel("Source name").fill("Weather API");
-  await shadow.getByLabel("URL", { exact: true }).fill("https://example.test/weather.json");
-  await shadow.getByRole("button", { name: "Load JSON" }).click();
+  await shadow.getByLabel("Website address", { exact: true }).fill("https://example.test/weather.json");
+  await shadow.getByRole("button", { name: "Show readings" }).click();
 
   await shadow.locator(".json-row").filter({ hasText: "temperature" }).locator("input[type=checkbox]").check();
   await shadow.locator(".json-row").filter({ hasText: "humidity" }).locator("input[type=checkbox]").check();
@@ -103,13 +104,13 @@ test("preview mirrors separate JSON sensor definitions and updates live", async 
 test("preview shows aggregate JSON state and attributes", async ({ page }) => {
   await mountPanel(page);
   const shadow = page.locator("web-data-assistant-panel").locator(":scope");
-  await shadow.getByRole("button", { name: "Add source" }).click();
+  await openEditor(shadow);
 
   await shadow.getByLabel("Source name").fill("Weather Summary");
-  await shadow.getByLabel("URL", { exact: true }).fill("https://example.test/weather.json");
-  await shadow.getByRole("button", { name: "Load JSON" }).click();
+  await shadow.getByLabel("Website address", { exact: true }).fill("https://example.test/weather.json");
+  await shadow.getByRole("button", { name: "Show readings" }).click();
 
-  await shadow.getByRole("button", { name: /One sensor \+ attributes/ }).click();
+  await shadow.getByRole("button", { name: /Group readings on one sensor/ }).click();
   await shadow.locator(".json-row").filter({ hasText: "temperature" }).locator("input[type=checkbox]").check();
   await shadow.locator(".json-row").filter({ hasText: "humidity" }).locator("input[type=checkbox]").check();
   await shadow.locator('.json-state[value="/temperature"]').check();
@@ -146,11 +147,11 @@ test("preview shows aggregate JSON state and attributes", async ({ page }) => {
 test("preview shows current scraped value from the same entity payload", async ({ page }) => {
   await mountPanel(page, { scrape: true });
   const shadow = page.locator("web-data-assistant-panel").locator(":scope");
-  await shadow.getByRole("button", { name: "Add source" }).click();
+  await openEditor(shadow);
 
   await shadow.getByRole("button", { name: /Web page/ }).click();
   await shadow.getByLabel("Source name").fill("Carlow Weather");
-  await shadow.getByLabel("URL", { exact: true }).fill("https://example.test/weather");
+  await shadow.getByLabel("Website address", { exact: true }).fill("https://example.test/weather");
   await shadow.getByLabel("Current text or value").fill("14°C");
   await shadow.getByRole("button", { name: "Find matches" }).click();
   await shadow.getByLabel("New sensor name").fill("Temperature");
@@ -185,12 +186,12 @@ test("preview shows current scraped value from the same entity payload", async (
 test("preview explains structured object attributes and Loaded state", async ({ page }) => {
   await mountPanel(page);
   const shadow = page.locator("web-data-assistant-panel").locator(":scope");
-  await shadow.getByRole("button", { name: "Add source" }).click();
+  await openEditor(shadow);
 
   await shadow.getByLabel("Source name").fill("Weather Object");
-  await shadow.getByLabel("URL", { exact: true }).fill("https://example.test/weather.json");
-  await shadow.getByRole("button", { name: "Load JSON" }).click();
-  await shadow.getByRole("button", { name: /Import object as attributes/ }).click();
+  await shadow.getByLabel("Website address", { exact: true }).fill("https://example.test/weather.json");
+  await shadow.getByRole("button", { name: "Show readings" }).click();
+  await shadow.getByRole("button", { name: /Keep a complete group of data/ }).click();
 
   const preview = shadow.locator(".ha-create-preview");
   await expect(preview.locator(".ha-preview-entity")).toHaveCount(1);

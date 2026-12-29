@@ -1,3 +1,4 @@
+const { openEditor } = require("./fixtures");
 const { test, expect, PANEL_SCRIPT } = require("./fixtures");
 
 test("advanced request headers normalize scalar values to strings", async ({ page }) => {
@@ -19,9 +20,9 @@ test("advanced request headers normalize scalar values to strings", async ({ pag
   });
 
   const shadow = page.locator("web-data-assistant-panel").locator(":scope");
-  await shadow.getByRole("button", { name: "Add source" }).click();
+  await openEditor(shadow);
   await shadow.getByLabel("Source name").fill("Headers");
-  await shadow.getByLabel("URL", { exact: true }).fill("https://example.test/data");
+  await shadow.getByLabel("Website address", { exact: true }).fill("https://example.test/data");
   await shadow.getByText("Advanced request settings", { exact: true }).click();
   await shadow.getByText("Raw headers JSON", { exact: true }).click();
   await shadow.getByLabel("Raw headers JSON").fill('{"X-Retry":3,"X-Enabled":true,"X-Null":null}');
@@ -30,7 +31,7 @@ test("advanced request headers normalize scalar values to strings", async ({ pag
   await expect(shadow.getByLabel("Header value 1")).toHaveValue("3");
   await expect(shadow.getByLabel("Header value 2")).toHaveValue("true");
   await expect(shadow.getByLabel("Header value 3")).toHaveValue("null");
-  await shadow.getByRole("button", { name: "Load JSON" }).click();
+  await shadow.getByRole("button", { name: "Show readings" }).click();
 
   await expect(shadow.getByText("Loaded 0 selectable JSON values.")).toBeVisible();
   const preview = await page.evaluate(() =>

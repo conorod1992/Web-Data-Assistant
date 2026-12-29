@@ -22,4 +22,9 @@ const test = base.extend({
   },
 });
 
-module.exports = { test, expect, FRONTEND, PANEL_SCRIPT };
+async function openEditor(panel) {
+  await panel.getByRole("button", { name: "Add a web sensor", exact: true }).click();
+  await panel.getByRole("button", { name: "Full editor", exact: true }).click();
+}
+
+module.exports = { openEditor, test, expect, FRONTEND, PANEL_SCRIPT };

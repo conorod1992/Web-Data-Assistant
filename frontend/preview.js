@@ -1,5 +1,6 @@
 import { LitElement, css, html, nothing } from "lit";
 import { styles } from "./styles.js";
+import { displayValue } from "./guidance.js";
 
 // Use the server's own parser so the displayed conversion always matches polling.
 // This command only sends the displayed sample to HA, never the request/credentials.
@@ -29,7 +30,10 @@ class ValuePreview extends LitElement {
         const result = await hass.callWS({ type: "web_data_assistant/preview_value", entity, value });
         if (this.last !== signature) return;
         this.invalid = false;
-        this.message = "Converted value: " + result.preview + (entity.unit ? " " + entity.unit : "");
+        this.message =
+          "Converted value: " +
+          displayValue(entity.value_type, result.preview) +
+          (entity.unit ? " " + entity.unit : "");
       } catch (e) {
         if (this.last !== signature) return;
         this.invalid = true;
@@ -69,7 +73,7 @@ export function preview(d) {
           : item.value_type === "json" || (item.path === undefined && !item.selector)
             ? "Loaded"
             : raw);
-      const issue = d.sample?.errors[item.key];
+      const issue = d.sample && Object.hasOwn(d.sample.errors, item.key) && d.sample.errors[item.key];
       const unit =
         item.unit &&
         !String(sample ?? "")

@@ -4,7 +4,8 @@ import { chromium } from "@playwright/test";
 
 const { auth, url } = JSON.parse(readFileSync(0, "utf8"));
 const browser = await chromium.launch();
-const page = await browser.newPage({ viewport: { width: 1370, height: 900 } });
+const context = await browser.newContext({ viewport: { width: 1370, height: 900 } });
+const page = await context.newPage();
 page.setDefaultTimeout(30000);
 const errors = [];
 page.on("pageerror", (e) => errors.push(e.message));
@@ -25,11 +26,8 @@ export async function open(path) {
   }, auth);
   // On a fresh instance HA can ask to confirm the new HTTP binding after
   // the dashboard is interactive. Handle that dialog whenever it appears.
-  await page.addLocatorHandler(
-    page.getByText("Confirm new HTTP server configuration"),
-    async () => {
-      await page.getByRole("button", { name: "Confirm", exact: true }).click();
-    },
-  );
+  await page.addLocatorHandler(page.getByText("Confirm new HTTP server configuration"), async () => {
+    await page.getByRole("button", { name: "Confirm", exact: true }).click();
+  });
   await page.goto(auth.hassUrl + path);
 }

@@ -202,14 +202,14 @@ class WdaSelectorOptions extends LitElement {
     return html` ${
         current
           ? html`<div class="summary stack">
-              <strong>Selector stability: ${this.describe(current)}</strong>
+              <strong>Match reliability · ${this.describe(current)}</strong>
               <p class="hint">${current.reason || "This selector has no stability rating."}</p>
               <code>${current.selector}</code>
             </div>`
           : nothing
       }
       <details .open=${Boolean(state.open)} @toggle=${(e) => (state.open = e.target.open)}>
-        <summary>Advanced selector options</summary>
+        <summary>Change how this value is found</summary>
         <div class="stack">
           <p class="hint">
             Ratings describe this response. The page can change. Web Data Assistant uses the current text

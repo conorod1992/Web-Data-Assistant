@@ -1,3 +1,4 @@
+const { openEditor } = require("./fixtures");
 const { test, expect, PANEL_SCRIPT } = require("./fixtures");
 
 test("source load failure is shown without losing entered configuration", async ({ page }) => {
@@ -17,15 +18,15 @@ test("source load failure is shown without losing entered configuration", async 
   });
 
   const shadow = page.locator("web-data-assistant-panel").locator(":scope");
-  await shadow.getByRole("button", { name: "Add source" }).click();
+  await openEditor(shadow);
   const name = shadow.getByLabel("Source name");
-  const url = shadow.getByLabel("URL", { exact: true });
+  const url = shadow.getByLabel("Website address", { exact: true });
   await name.fill("Temporary outage");
   await url.fill("https://example.test/unavailable");
-  await shadow.getByRole("button", { name: "Load JSON" }).click();
+  await shadow.getByRole("button", { name: "Show readings" }).click();
 
   await expect(shadow.locator(".error")).toContainText("Source returned HTTP 503");
   await expect(name).toHaveValue("Temporary outage");
   await expect(url).toHaveValue("https://example.test/unavailable");
-  await expect(shadow.getByRole("button", { name: "Load JSON" })).toBeEnabled();
+  await expect(shadow.getByRole("button", { name: "Show readings" })).toBeEnabled();
 });

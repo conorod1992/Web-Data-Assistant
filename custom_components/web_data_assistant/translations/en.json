@@ -4,7 +4,7 @@
     "step": {
       "user": {
         "title": "Where can you see the value?",
-        "description": "Give this website or service a name. For a guided walkthrough with examples, open **Web Data Assistant** in the sidebar.",
+        "description": "For a walkthrough with examples, [open the guided setup](/web-data-assistant) in Web Data Assistant. To continue here, give the website or service a name.",
         "data": {
           "source_name": "Name",
           "source_type": "Where is the reading?"

@@ -1,3 +1,4 @@
+const { openEditor } = require("./fixtures");
 const { test, expect, PANEL_SCRIPT } = require("./fixtures");
 
 test("hierarchical JSON browser preserves nested selection and search behavior", async ({ page }) => {
@@ -35,10 +36,10 @@ test("hierarchical JSON browser preserves nested selection and search behavior",
   });
 
   const shadow = page.locator("web-data-assistant-panel").locator(":scope");
-  await shadow.getByRole("button", { name: "Add source" }).click();
+  await openEditor(shadow);
   await shadow.getByLabel("Source name").fill("Weather");
-  await shadow.getByLabel("URL", { exact: true }).fill("https://example.test/weather.json");
-  await shadow.getByRole("button", { name: "Load JSON" }).click();
+  await shadow.getByLabel("Website address", { exact: true }).fill("https://example.test/weather.json");
+  await shadow.getByRole("button", { name: "Show readings" }).click();
 
   const tree = shadow.locator(".json-tree");
   await expect(tree).toBeVisible();

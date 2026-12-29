@@ -113,7 +113,7 @@ test("extraction issue names the sensor and configured target", async ({ page })
   const card = shadow.locator(".source-card").filter({ hasText: "Changed API" });
   await expect(card).toContainText("Humidity");
   await expect(card).toContainText("source loaded successfully");
-  await expect(card.getByRole("button", { name: "Repair" })).toBeVisible();
+  await expect(card.getByRole("button", { name: "Fix reading" })).toBeVisible();
 
   await expect(card).toContainText("State path: /current/humidity");
   await expect(card).toContainText("Object key 'humidity' was not found");

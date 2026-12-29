@@ -5,7 +5,7 @@ import { input, select, settings, status, error, check, listFields } from "./con
 import { dataType, operations, setOperation } from "./draft.js";
 import { request } from "./request.js";
 
-function choose(p, d, match, preserve = false) {
+export function choose(p, d, match, preserve = false) {
   d.selected = match;
   const row = (preserve && d.pendingPage) || { name: "", value_type: dataType(match.value_type) };
   Object.assign(row, {
@@ -122,7 +122,7 @@ function pageRow(p, d, row) {
         ${input("Stored selector", row.selector, (v) => update("selector", v))}
         ${row.embedded_path == null ? input("Attribute to read", row.attribute, (v) => update("attribute", v), { placeholder: "Leave empty for text" }) : row.operation ? nothing : input("Embedded JSON path", row.embedded_path, (v) => update("embedded_path", v))}
         ${!row.operation || row.embedded_path != null ? input("Stored match index", row.index, (v) => update("index", v), { type: "number", min: 0 }) : nothing}
-        ${row.expected_match_count != null ? input("Expected matches", row.expected_match_count, (v) => update("expected_match_count", v), { type: "number", min: 1 }) : nothing}
+        ${row.expected_match_count != null ? input("Number of matching items", row.expected_match_count, (v) => update("expected_match_count", v), { type: "number", min: 1 }) : nothing}
       </div>
     </details>
   </article>`;
@@ -182,7 +182,7 @@ export function pageView(p, d) {
       <button class="primary" ?disabled=${d.loading} @click=${() => searchPage(p, d)}>
         Find matches
       </button>
-      ${!repair ? html`<button ?disabled=${d.loading} @click=${() => searchPage(p, d, true)}>Find embedded data</button>` : nothing}
+      ${!repair ? html`<button ?disabled=${d.loading} @click=${() => searchPage(p, d, true)}>Look for hidden data</button>` : nothing}
     </div>
     ${!repair ? html`<small>Find JSON blocks, links, input values, images, dates and metadata in the returned HTML. Page scripts are never executed.</small>` : nothing}
     ${status(d.loading ? "Reading the page…" : d.status)}

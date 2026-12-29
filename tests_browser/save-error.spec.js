@@ -1,3 +1,4 @@
+const { openEditor } = require("./fixtures");
 const { test, expect, PANEL_SCRIPT } = require("./fixtures");
 
 test("failed source creation preserves the user's configured JSON selection", async ({ page }) => {
@@ -34,10 +35,10 @@ test("failed source creation preserves the user's configured JSON selection", as
   });
 
   const shadow = page.locator("web-data-assistant-panel").locator(":scope");
-  await shadow.getByRole("button", { name: "Add source" }).click();
+  await openEditor(shadow);
   await shadow.getByLabel("Source name").fill("Carlow Weather");
-  await shadow.getByLabel("URL", { exact: true }).fill("https://example.test/weather.json");
-  await shadow.getByRole("button", { name: "Load JSON" }).click();
+  await shadow.getByLabel("Website address", { exact: true }).fill("https://example.test/weather.json");
+  await shadow.getByRole("button", { name: "Show readings" }).click();
   await shadow.locator(".json-row").filter({ hasText: "temperature" }).locator("input[type=checkbox]").check();
 
   const review = shadow.locator(".sensor-review-row").filter({ hasText: "temperature" });
@@ -48,7 +49,7 @@ test("failed source creation preserves the user's configured JSON selection", as
 
   await expect(shadow.locator(".error")).toContainText("Home Assistant rejected the source");
   await expect(shadow.getByLabel("Source name")).toHaveValue("Carlow Weather");
-  await expect(shadow.getByLabel("URL", { exact: true })).toHaveValue("https://example.test/weather.json");
+  await expect(shadow.getByLabel("Website address", { exact: true })).toHaveValue("https://example.test/weather.json");
   await expect(shadow.locator(".json-row").filter({ hasText: "temperature" }).locator("input[type=checkbox]")).toBeChecked();
   await expect(shadow.locator(".sensor-review-row").filter({ hasText: "temperature" }).getByLabel("Sensor name")).toHaveValue("Outdoor Temperature");
   await expect(shadow.locator(".sensor-review-row").filter({ hasText: "temperature" }).getByLabel("Unit (optional)")).toHaveValue("°C");

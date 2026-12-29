@@ -1,3 +1,4 @@
+const { openEditor } = require("./fixtures");
 const { test, expect, PANEL_SCRIPT } = require("./fixtures");
 
 test("invalid raw headers JSON is rejected before a preview request is sent", async ({ page }) => {
@@ -16,9 +17,9 @@ test("invalid raw headers JSON is rejected before a preview request is sent", as
   });
 
   const shadow = page.locator("web-data-assistant-panel").locator(":scope");
-  await shadow.getByRole("button", { name: "Add source" }).click();
+  await openEditor(shadow);
   await shadow.getByLabel("Source name").fill("Broken headers");
-  await shadow.getByLabel("URL", { exact: true }).fill("https://example.test/data");
+  await shadow.getByLabel("Website address", { exact: true }).fill("https://example.test/data");
   await shadow.getByText("Advanced request settings", { exact: true }).click();
   await shadow.getByText("Raw headers JSON", { exact: true }).click();
   await shadow.getByLabel("Raw headers JSON").fill('{"Authorization":');

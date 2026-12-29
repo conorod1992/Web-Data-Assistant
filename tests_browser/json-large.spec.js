@@ -1,3 +1,4 @@
+const { openEditor } = require("./fixtures");
 const { test, expect, PANEL_SCRIPT } = require("./fixtures");
 
 async function mountPanel(page) {
@@ -34,11 +35,11 @@ async function mountPanel(page) {
 test("truncated JSON discovery is explicit and remains filterable", async ({ page }) => {
   await mountPanel(page);
   const shadow = page.locator("web-data-assistant-panel").locator(":scope");
-  await shadow.getByRole("button", { name: "Add source" }).click();
+  await openEditor(shadow);
 
   await shadow.getByLabel("Source name").fill("Large API");
-  await shadow.getByLabel("URL", { exact: true }).fill("https://example.test/large.json");
-  await shadow.getByRole("button", { name: "Load JSON" }).click();
+  await shadow.getByLabel("Website address", { exact: true }).fill("https://example.test/large.json");
+  await shadow.getByRole("button", { name: "Show readings" }).click();
 
   await expect(shadow.getByText("Loaded the source. Showing the first 250 selectable JSON values.")).toBeVisible();
   await expect(shadow.getByText(/more than 250 scalar values/i)).toBeVisible();

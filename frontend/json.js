@@ -249,8 +249,8 @@ export function jsonView(p, d) {
     </section>`;
   if (!d.result && !d.selectedRows.length && !d.original.length)
     return html`<section class="card stack">
-      <h2>2. Choose JSON data</h2>
-      <p class="muted">Load JSON to browse available values.</p>
+      <h2>2. Choose readings</h2>
+      <p class="muted">Show readings to browse available values.</p>
     </section>`;
   const separate = d.jsonMode === "values";
   const object = d.jsonMode === "object";
@@ -268,13 +268,13 @@ export function jsonView(p, d) {
     p.touch();
   };
   return html`<section class="card stack">
-    <h2>2. Choose JSON data</h2>
-    ${!d.result ? html`<p class="muted">Editing stored paths. Load JSON for live samples or edit the paths directly.</p>` : nothing}
+    <h2>2. Choose readings</h2>
+    ${!d.result ? html`<p class="muted">Editing stored paths. Show readings for live samples or edit the paths directly.</p>` : nothing}
     <div class="tabs">
       ${Object.entries({
-        values: "Separate sensors",
-        aggregate: "One sensor + attributes",
-        object: "Import object as attributes",
+        values: "Create a sensor for each value",
+        aggregate: "Group readings on one sensor",
+        object: "Keep a complete group of data",
       }).map(
         ([v, label]) =>
           html` <button
@@ -287,7 +287,7 @@ export function jsonView(p, d) {
           </button>`,
       )}
     </div>
-    ${d.outdated ? html`<p class="notice warning">The connection changed. Load JSON to refresh samples. Your selections will be kept.</p>` : nothing}
+    ${d.outdated ? html`<p class="notice warning">The connection changed. Show readings to refresh samples. Your selections will be kept.</p>` : nothing}
     ${d.result?.truncated ? html`<p class="notice warning">This response contains more than 250 scalar values or unusually long paths. The preview is limited. You can still add a path manually.</p>` : nothing}
     ${
       !object
@@ -368,7 +368,7 @@ export function jsonView(p, d) {
           }
         </div>`,
     )}
-    <details>
+    <details class="list-tools">
       <summary>Pick list items by content or calculate a result</summary>
       <div class="stack">
         <p>

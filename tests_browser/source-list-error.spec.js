@@ -1,3 +1,4 @@
+const { openEditor } = require("./fixtures");
 const { test, expect, PANEL_SCRIPT } = require("./fixtures");
 
 test("source-list failure does not block creating a new source", async ({ page }) => {
@@ -18,14 +19,14 @@ test("source-list failure does not block creating a new source", async ({ page }
   const shadow = page.locator("web-data-assistant-panel").locator(":scope");
   await expect(shadow.locator(".error")).toContainText("Configured sources could not be loaded from Home Assistant");
 
-  await shadow.getByRole("button", { name: "Add source" }).click();
+  await openEditor(shadow);
   await expect(shadow.getByRole("heading", { name: "1. Source", level: 2 })).toBeVisible();
   await expect(shadow.getByLabel("Source name")).toBeEnabled();
-  await expect(shadow.getByLabel("URL", { exact: true })).toBeEnabled();
-  await expect(shadow.getByRole("button", { name: "Load JSON" })).toBeEnabled();
+  await expect(shadow.getByLabel("Website address", { exact: true })).toBeEnabled();
+  await expect(shadow.getByRole("button", { name: "Show readings" })).toBeEnabled();
 
   await shadow.getByLabel("Source name").fill("Still Usable");
-  await shadow.getByLabel("URL", { exact: true }).fill("https://example.test/data");
+  await shadow.getByLabel("Website address", { exact: true }).fill("https://example.test/data");
   await expect(shadow.getByLabel("Source name")).toHaveValue("Still Usable");
-  await expect(shadow.getByLabel("URL", { exact: true })).toHaveValue("https://example.test/data");
+  await expect(shadow.getByLabel("Website address", { exact: true })).toHaveValue("https://example.test/data");
 });

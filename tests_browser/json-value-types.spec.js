@@ -1,3 +1,4 @@
+const { openEditor } = require("./fixtures");
 const { test, expect, PANEL_SCRIPT } = require("./fixtures");
 
 test("guided JSON maps discovered scalar types to entity value types", async ({ page }) => {
@@ -29,10 +30,10 @@ test("guided JSON maps discovered scalar types to entity value types", async ({ 
   });
 
   const shadow = page.locator("web-data-assistant-panel").locator(":scope");
-  await shadow.getByRole("button", { name: "Add source" }).click();
+  await openEditor(shadow);
   await shadow.getByLabel("Source name").fill("Typed API");
-  await shadow.getByLabel("URL", { exact: true }).fill("https://example.test/data.json");
-  await shadow.getByRole("button", { name: "Load JSON" }).click();
+  await shadow.getByLabel("Website address", { exact: true }).fill("https://example.test/data.json");
+  await shadow.getByRole("button", { name: "Show readings" }).click();
   for (const label of ["online", "count", "label"]) {
     await shadow.locator(".json-row").filter({ hasText: label }).locator("input[type=checkbox]").check();
   }

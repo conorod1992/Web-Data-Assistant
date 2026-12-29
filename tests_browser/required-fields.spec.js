@@ -1,3 +1,4 @@
+const { openEditor } = require("./fixtures");
 const { test, expect, PANEL_SCRIPT } = require("./fixtures");
 
 test("loading JSON requires both source name and URL before any request", async ({ page }) => {
@@ -16,12 +17,12 @@ test("loading JSON requires both source name and URL before any request", async 
   });
 
   const shadow = page.locator("web-data-assistant-panel").locator(":scope");
-  await shadow.getByRole("button", { name: "Add source" }).click();
-  await shadow.getByRole("button", { name: "Load JSON" }).click();
+  await openEditor(shadow);
+  await shadow.getByRole("button", { name: "Show readings" }).click();
   await expect(shadow.locator(".error")).toContainText("Enter a source name and URL first.");
 
   await shadow.getByLabel("Source name").fill("Only a name");
-  await shadow.getByRole("button", { name: "Load JSON" }).click();
+  await shadow.getByRole("button", { name: "Show readings" }).click();
   await expect(shadow.locator(".error")).toContainText("Enter a source name and URL first.");
 
   const previewCalls = await page.evaluate(() =>

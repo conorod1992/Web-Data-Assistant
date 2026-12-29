@@ -1,3 +1,4 @@
+const { openEditor } = require("./fixtures");
 const { test, expect, PANEL_SCRIPT } = require("./fixtures");
 
 async function mountPanel(page) {
@@ -22,10 +23,10 @@ async function mountPanel(page) {
 test("friendly header rows can be added and removed without collapsing advanced settings", async ({ page }) => {
   await mountPanel(page);
   const shadow = page.locator("web-data-assistant-panel").locator(":scope");
-  await shadow.getByRole("button", { name: "Add source" }).click();
+  await openEditor(shadow);
 
   await shadow.getByLabel("Source name").fill("Headers");
-  await shadow.getByLabel("URL", { exact: true }).fill("https://example.test/data");
+  await shadow.getByLabel("Website address", { exact: true }).fill("https://example.test/data");
   await shadow.getByText("Advanced request settings", { exact: true }).click();
 
   const advanced = shadow.locator("details").filter({ hasText: "Advanced request settings" }).first();
@@ -46,7 +47,7 @@ test("friendly header rows can be added and removed without collapsing advanced 
   await expect(shadow.getByLabel("Header name 1")).toHaveValue("X-Mode");
   await expect(shadow.getByLabel("Header value 1")).toHaveValue("browser");
 
-  await shadow.getByRole("button", { name: "Load JSON" }).click();
+  await shadow.getByRole("button", { name: "Show readings" }).click();
 
   const message = await page.evaluate(() =>
     window.__webDataMessages.find((item) => item.type === "web_data_assistant/preview_json")
@@ -57,10 +58,10 @@ test("friendly header rows can be added and removed without collapsing advanced 
 test("duplicate header names are rejected case-insensitively before a request", async ({ page }) => {
   await mountPanel(page);
   const shadow = page.locator("web-data-assistant-panel").locator(":scope");
-  await shadow.getByRole("button", { name: "Add source" }).click();
+  await openEditor(shadow);
 
   await shadow.getByLabel("Source name").fill("Headers");
-  await shadow.getByLabel("URL", { exact: true }).fill("https://example.test/data");
+  await shadow.getByLabel("Website address", { exact: true }).fill("https://example.test/data");
   await shadow.getByText("Advanced request settings", { exact: true }).click();
 
   await shadow.getByRole("button", { name: "Add header" }).click();
@@ -70,7 +71,7 @@ test("duplicate header names are rejected case-insensitively before a request", 
   await shadow.getByLabel("Header name 2").fill("x-test");
   await shadow.getByLabel("Header value 2").fill("two");
 
-  await shadow.getByRole("button", { name: "Load JSON" }).click();
+  await shadow.getByRole("button", { name: "Show readings" }).click();
 
   await expect(shadow.locator(".notice.error")).toContainText("Header names must be unique.");
   const previewCalls = await page.evaluate(() =>

@@ -1,6 +1,11 @@
 import { css } from "lit";
 
 export const styles = css`
+  /* The HA custom-panel wrapper can size itself to its content. Bound our
+     scroll container so sticky actions stay in the visible viewport. */
+  :host(web-data-assistant-panel) {
+    max-height: 100dvh;
+  }
   :host {
     display: block;
     height: 100%;
@@ -436,6 +441,206 @@ export const styles = css`
   .value-error {
     color: var(--danger);
   }
+  .dashboard-note {
+    margin: 14px 0 0;
+  }
+  .completion {
+    border-inline-start: 4px solid var(--good);
+  }
+  .more-actions {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+    background: var(--tint);
+    padding: 6px;
+    border-radius: 12px;
+  }
+  .more-actions button {
+    background: transparent;
+  }
+  .more-actions button:hover {
+    background: var(--surface);
+  }
+  .more {
+    margin-inline-start: auto;
+    letter-spacing: 2px;
+  }
+  main.guided {
+    max-width: 790px;
+    padding-bottom: 16px;
+  }
+  .guide {
+    font-size: 16px;
+    line-height: 1.55;
+    overflow-wrap: anywhere;
+    --pale: color-mix(in srgb, var(--accent) 4%, var(--surface));
+  }
+  .guide h2 {
+    font-size: clamp(21px, 3vw, 26px);
+    line-height: 1.25;
+  }
+  .guide h2:focus,
+  .completion h2:focus {
+    outline: none;
+  }
+  .guide .field,
+  .guide small {
+    font-size: 14px;
+  }
+  .guide summary {
+    min-height: 44px;
+    display: list-item;
+    padding-block: 10px;
+  }
+  .guide progress {
+    display: block;
+    margin-top: 10px;
+    width: 100%;
+    height: 6px;
+    accent-color: var(--accent);
+    border-radius: 8px;
+    overflow: hidden;
+    border: 0;
+  }
+  progress::-webkit-progress-bar {
+    background: var(--line);
+  }
+  progress::-webkit-progress-value {
+    background: var(--accent);
+  }
+  .guide .option,
+  .guide .choice,
+  .guide .pick {
+    display: grid;
+    grid-template-columns: auto 1fr auto;
+    align-items: center;
+    gap: 14px;
+    padding: 16px;
+    font-size: 16px;
+    color: var(--ink);
+    text-align: left;
+    background: var(--pale);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    cursor: pointer;
+    width: 100%;
+  }
+  .guide .option:hover,
+  .guide .pick:hover,
+  .choice:hover,
+  .choice:has(:checked) {
+    background: var(--tint);
+    border-color: var(--accent);
+  }
+  .guide .choice {
+    grid-template-columns: auto minmax(0, 1fr) minmax(0, 40%);
+  }
+  .guide .choice strong {
+    text-align: right;
+  }
+  .guide .choice:has(:disabled) {
+    opacity: 0.65;
+    cursor: default;
+  }
+  .guide .option small,
+  .choice small {
+    display: block;
+    margin-top: 3px;
+  }
+  .option .symbol {
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    color: var(--accent);
+    background: var(--tint);
+    border-radius: 12px;
+  }
+  .guide .option span:last-child,
+  .guide .pick span:last-child {
+    color: var(--accent);
+  }
+  .guide .pick {
+    grid-template-columns: 1fr auto;
+    gap: 4px 12px;
+  }
+  .guide .pick strong {
+    font-size: 20px;
+  }
+  .guide .pick span:nth-child(2) {
+    grid-column: 1;
+    font-weight: 400;
+  }
+  .guide .pick span:last-child {
+    grid-column: 2;
+    grid-row: 1/3;
+  }
+  .guide .choices {
+    gap: 8px;
+    max-height: min(45vh, 500px);
+    overflow: auto;
+    padding: 3px;
+  }
+  .guide .choose-list .json-row {
+    min-height: 44px;
+  }
+  .guide .choose-list select {
+    text-overflow: ellipsis;
+  }
+  .guide .setup-reading {
+    border-top: 1px solid var(--line);
+    padding-top: 12px;
+  }
+  .guide .quantity {
+    font-size: 22px;
+  }
+  .guide .result {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px;
+    padding: 18px;
+    border-radius: 12px;
+    background: var(--tint);
+  }
+  .guide .result strong {
+    font-size: 22px;
+    color: var(--accent);
+  }
+  .reading-options {
+    grid-column: 1/-1;
+  }
+  .guide .save:empty {
+    display: none;
+  }
+  .guide-actions {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    position: sticky;
+    bottom: 0;
+    z-index: 1;
+    background: var(--surface);
+    padding: 12px 16px calc(12px + env(safe-area-inset-bottom));
+    margin-top: 12px;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    box-shadow: 0 -4px 14px #162c430b;
+  }
+  .guide button {
+    min-height: 44px;
+  }
+  .guide-actions button.primary {
+    padding-inline: 24px;
+  }
+  .guide :is(input, summary, button, select, textarea, [role="alert"]) {
+    scroll-margin-block: 14px 90px;
+  }
+  .guide fieldset {
+    min-inline-size: 0;
+  }
   @media (max-width: 680px) {
     main {
       padding-top: 14px;
@@ -451,18 +656,37 @@ export const styles = css`
     .actions {
       gap: 6px;
     }
-    .source-card .actions {
-      display: grid;
-      grid-template-columns: repeat(3, minmax(0, 1fr));
+    .guide .option,
+    .guide .choice,
+    .guide .pick {
+      padding: 12px;
+      gap: 10px;
+    }
+    .option .symbol {
+      width: 34px;
+      height: 34px;
+    }
+    .guide .pick {
+      grid-template-columns: 1fr;
+    }
+    .guide .pick span:last-child {
+      grid-column: 1;
+      grid-row: auto;
+    }
+    .guide-actions {
+      padding-inline: 10px;
+    }
+    .guide-actions button.primary {
+      flex: 1;
+    }
+    .guided .brand h1 {
+      font-size: 19px;
     }
     .source-card .actions .spacer {
       display: none;
     }
     .source-card .actions button {
-      padding: 8px 4px;
-    }
-    .source-card .actions button:first-child {
-      grid-column: span 2;
+      padding: 8px 10px;
     }
     button {
       padding: 9px 11px;

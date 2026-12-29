@@ -1,3 +1,4 @@
+const { openEditor } = require("./fixtures");
 const { test, expect } = require("./fixtures");
 const { mount, start, button, field, calls } = require("./dashboard");
 
@@ -8,13 +9,13 @@ test("edit, repair another source, cancel and create cannot overwrite the first 
   await button(panel.locator(".source-card").first(), "Edit").click();
   await expect(panel.locator(".source-card")).toHaveCount(0);
   await button(panel, "Cancel edit").click();
-  await button(panel, "Repair").click();
+  await button(panel, "Fix reading").click();
   await field(panel, "Search replacements").pressSequentially("temperature", { delay: 15 });
   await expect(field(panel, "Search replacements")).toHaveValue("temperature");
   await expect(field(panel, "Search replacements")).toBeFocused();
   await button(panel, "Cancel repair").click();
   await start(panel);
-  await button(panel, "Load JSON").click();
+  await button(panel, "Show readings").click();
   await panel.locator("#json-filter").pressSequentially("rows[10]");
   await panel.locator(".json-check").check();
   await button(panel, "Create in Home Assistant").click();
@@ -44,15 +45,15 @@ test("mobile editor opens at the top even offline and removes a missing attribut
   await button(panel.locator(".source-card").last(), "Edit").click();
   await expect(field(panel, "Source name")).toBeInViewport();
   expect(await calls(page, "preview_json")).toEqual([]);
-  await button(panel, "Load JSON").click();
+  await button(panel, "Show readings").click();
   await expect(panel.getByRole("alert")).toContainText("401");
-  await field(panel, "URL").fill("https://example.test/moved");
+  await field(panel, "Website address").fill("https://example.test/moved");
   await panel
     .locator(".sensor-review-row")
     .filter({ hasText: "old.rain" })
     .getByRole("button", { name: "Remove" })
     .click();
-  await field(panel, "Save without live verification").check();
+  await field(panel, "Save now and reconnect later").check();
   await button(panel, "Save changes").click();
   const [update] = await calls(page, "update_source");
   expect(update).toMatchObject({
@@ -68,7 +69,7 @@ test("sequential typing, tree expansion, scroll and first click survive review u
 }) => {
   const panel = await mount(page);
   await start(panel);
-  await button(panel, "Load JSON").click();
+  await button(panel, "Show readings").click();
   const search = panel.locator("#json-filter");
   await search.pressSequentially("temperature", { delay: 15 });
   await expect(search).toHaveValue("temperature");
@@ -102,13 +103,13 @@ test("sequential typing, tree expansion, scroll and first click survive review u
   });
 });
 
-test("Load JSON merges metadata and save errors appear beside Save", async ({ page }) => {
+test("Show readings merges metadata and save errors appear beside Save", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   const panel = await mount(page, { saveFailure: true });
   await button(panel.locator(".source-card").first(), "Edit").click();
   await field(panel, "Sensor name").fill("Edited reading");
   await field(panel, "Unit (optional)").fill("°F");
-  await button(panel, "Load JSON").click();
+  await button(panel, "Show readings").click();
   await expect(field(panel, "Sensor name")).toHaveValue("Edited reading");
   await expect(field(panel, "Unit (optional)")).toHaveValue("°F");
   await button(panel, "Save changes").click();
@@ -122,11 +123,11 @@ test("page URL, keyboard selection and dynamic list controls retain meaningful v
   page,
 }) => {
   const panel = await mount(page);
-  await button(panel, "Add source").click();
+  await openEditor(panel);
   await button(panel, "Web page").click();
   await field(panel, "Source name").fill("Headlines");
-  await field(panel, "URL").pressSequentially("https://example.test/news", { delay: 10 });
-  await expect(field(panel, "URL")).toBeFocused();
+  await field(panel, "Website address").pressSequentially("https://example.test/news", { delay: 10 });
+  await expect(field(panel, "Website address")).toBeFocused();
   await expect(panel.getByRole("link")).toHaveAttribute("href", "https://example.test/news");
   await field(panel, "Current text or value").fill("Price");
   await button(panel, "Find matches").click();
@@ -151,7 +152,7 @@ test("renaming and reusing a scraped name allocates a different key", async ({ p
   });
   await button(panel.locator(".source-card").first(), "Edit").click();
   await field(panel, "Sensor name").fill("Current Price");
-  await button(panel, "Find embedded data").click();
+  await button(panel, "Look for hidden data").click();
   await field(panel, "New sensor name").fill("Price");
   await field(panel, "New sensor unit (optional)").fill("GBP");
   await button(panel, "Add sensor").click();
@@ -186,7 +187,7 @@ test("source cards track HA state updates, launch more-info and refresh status",
 
 test("cURL import is local, accepts quoted JSON and rejects files or shell syntax", async ({ page }) => {
   const panel = await mount(page);
-  await button(panel, "Add source").click();
+  await openEditor(panel);
   await field(panel, "Source name").fill("Prices");
   await panel.getByText("Paste cURL or use today’s date").click();
   const cmd = field(panel, "cURL command");
@@ -199,20 +200,20 @@ test("cURL import is local, accepts quoted JSON and rejects files or shell synta
     await cmd.fill(bad);
     await button(panel, "Fill from cURL").click();
     await expect(panel.getByRole("alert")).toBeVisible();
-    await expect(field(panel, "URL")).toHaveValue("");
+    await expect(field(panel, "Website address")).toHaveValue("");
   }
   await cmd.fill(
     "curl 'https://example.test/{today}?a=one&b=two' \\\n-H 'X-Key: api key' --json '{\"town\":\"Dublin City\"}'",
   );
   await button(panel, "Fill from cURL").click();
-  await expect(field(panel, "URL")).toHaveValue("https://example.test/{today}?a=one&b=two");
+  await expect(field(panel, "Website address")).toHaveValue("https://example.test/{today}?a=one&b=two");
   await expect(cmd).toHaveValue("");
   await panel.getByText("Advanced request settings").click();
   await expect(field(panel, "Header value 1")).toHaveValue("api key");
   await expect(field(panel, "Request method")).toHaveValue("POST");
   await expect(field(panel, "Body format")).toHaveValue("json");
   expect(await calls(page, "preview_json")).toHaveLength(0);
-  await button(panel, "Load JSON").click();
+  await button(panel, "Show readings").click();
   expect((await calls(page, "preview_json"))[0]).toMatchObject({
     body_format: "json",
     payload: '{"town":"Dublin City"}',
@@ -223,7 +224,7 @@ test("cURL import is local, accepts quoted JSON and rejects files or shell synta
 test("filtering items by a field previews a result before creation", async ({ page }) => {
   const panel = await mount(page);
   await start(panel);
-  await button(panel, "Load JSON").click();
+  await button(panel, "Show readings").click();
   await panel.getByText("Pick list items by content or calculate a result").click();
   await panel.getByRole("button", { name: /Use \/weather\/rows/ }).click();
   await field(panel, "List operation").selectOption("unique");
@@ -260,6 +261,7 @@ test("a cancelled file read cannot replace the next exported recipe", async ({ p
     buffer: Buffer.from("{}"),
   });
   await button(panel, "Cancel").click();
+  await button(panel.locator(".source-card").first(), "More actions").click();
   await button(panel.locator(".source-card").first(), "Export").click();
   const recipe = field(panel, "Source recipe");
   const original = await recipe.inputValue();
@@ -269,18 +271,20 @@ test("a cancelled file read cannot replace the next exported recipe", async ({ p
 
 test("export review and import create an unconnected new draft", async ({ page }) => {
   const panel = await mount(page);
+  await button(panel.locator(".source-card").first(), "More actions").click();
   await button(panel.locator(".source-card").first(), "Export").click();
   const data = await field(panel, "Source recipe").inputValue();
   expect(JSON.parse(data).url).toBeUndefined();
   expect(await calls(page, "get_source")).toEqual([]);
   await button(panel, "Cancel").click();
   await button(panel, "Import").click();
+  await panel.getByText("Paste or inspect setup text").click();
   await field(panel, "Source recipe").fill(data);
   await button(panel, "Review import").click();
-  await expect(field(panel, "URL")).toHaveValue("");
+  await expect(field(panel, "Website address")).toHaveValue("");
   await expect(button(panel, "Create in Home Assistant")).toBeDisabled();
   expect(await calls(page, "preview_json")).toEqual([]);
-  await field(panel, "URL").fill("https://example.test/");
+  await field(panel, "Website address").fill("https://example.test/");
   await button(panel, "Create in Home Assistant").click();
   expect((await calls(page, "create_source"))[0].entry_id).toBeUndefined();
   expect(await calls(page, "update_source")).toEqual([]);
@@ -289,7 +293,7 @@ test("export review and import create an unconnected new draft", async ({ page }
 test("temperature asks for a unit and never sends an unqualified device class", async ({ page }) => {
   const panel = await mount(page);
   await start(panel);
-  await button(panel, "Load JSON").click();
+  await button(panel, "Show readings").click();
   await panel.locator("#json-filter").fill("rows[0]");
   await panel.locator(".json-check").check();
   await field(panel, "Value type").selectOption("number");
@@ -309,7 +313,7 @@ test("clearing a strict match count keeps the field editable and blocks an inval
   });
   await button(panel.locator(".source-card").first(), "Edit").click();
   await panel.getByText("Edit extraction", { exact: true }).click();
-  const count = field(panel, "Expected matches");
+  const count = field(panel, "Number of matching items");
   await count.clear();
   await expect(count).toBeFocused();
   await expect(button(panel, "Save changes")).toBeDisabled();
@@ -328,7 +332,7 @@ test("a stored document and a new reading on the same JSON path stay independent
     config: { entities: [{ key: "doc", path: "", name: "Document", value_type: "json" }] },
   });
   await button(panel.locator(".source-card").first(), "Edit").click();
-  await button(panel, "Load JSON").click();
+  await button(panel, "Show readings").click();
   const path = "/weather/rows/0/temperature";
   await field(panel, "JSON path").fill(path);
   await field(panel, "Search values").fill("rows[0]");
@@ -358,7 +362,7 @@ test("a repaired headline can keep its index when new items appear", async ({ pa
       ],
     },
   });
-  await button(panel, "Repair").click();
+  await button(panel, "Fix reading").click();
   await field(panel, "Current text or value").fill("Offer");
   await button(panel, "Find matches").click();
   await panel.locator(".match").first().click();
@@ -375,7 +379,7 @@ test("an embedded array can be filtered by content while keeping the script loca
   const panel = await mount(page, { embedded: "/offers/0/price" });
   await start(panel);
   await button(panel, "Web page").click();
-  await button(panel, "Find embedded data").click();
+  await button(panel, "Look for hidden data").click();
   await field(panel, "New sensor name").fill("Dublin price");
   await field(panel, "New sensor unit (optional)").fill("GBP");
   await field(panel, "Use an embedded list").check();
@@ -403,12 +407,12 @@ test("an embedded array can be filtered by content while keeping the script loca
 test("changing request settings marks old samples and preserves edited readings", async ({ page }) => {
   const panel = await mount(page);
   await button(panel.locator(".source-card").first(), "Edit").click();
-  await button(panel, "Load JSON").click();
+  await button(panel, "Show readings").click();
   await expect(panel.locator("wda-value-preview")).toContainText("14.6");
-  await field(panel, "URL").fill("https://example.test/moved");
+  await field(panel, "Website address").fill("https://example.test/moved");
   await expect(panel.getByText(/connection changed/)).toBeVisible();
   await expect(panel.locator("wda-value-preview")).toHaveCount(0);
-  await button(panel, "Load JSON").click();
+  await button(panel, "Show readings").click();
   await expect(field(panel, "Sensor name")).toHaveValue("Outdoor");
   await expect(panel.locator("wda-value-preview")).toContainText("14.6");
   await expect(panel.locator(".ha-create-preview")).not.toContainText("°C °C");
@@ -433,7 +437,7 @@ test("a saved aggregate can be split into separate sensors without copying its a
     },
   });
   await button(panel.locator(".source-card").first(), "Edit").click();
-  await button(panel, "Separate sensors").click();
+  await button(panel, "Create a sensor for each value").click();
   await button(panel, "Save changes").click();
   const [msg] = await calls(page, "update_source");
   expect(msg.entities).toHaveLength(2);
@@ -497,7 +501,7 @@ test("distinct filters can read two cities from one embedded list", async ({ pag
   await start(panel);
   await button(panel, "Web page").click();
   for (const name of ["Dublin", "Cork"]) {
-    await button(panel, "Find embedded data").click();
+    await button(panel, "Look for hidden data").click();
     await field(panel, "New sensor name").fill(name);
     // The existing reading has the same controls. Scope to the new selection.
     await field(panel, "Use an embedded list").first().check();
@@ -520,8 +524,8 @@ test("counting matches clears the unit and device class of the item", async ({ p
   await panel.locator(".match").first().click();
   await field(panel, "New sensor name").fill("Temperatures");
   await field(panel, "New sensor unit (optional)").fill("°C");
-  await field(panel, "Home Assistant type").selectOption("temperature");
-  await field(panel, "Statistics behavior").selectOption("measurement");
+  await field(panel, "What does this reading represent?").selectOption("temperature");
+  await field(panel, "History and statistics").selectOption("measurement");
   await field(panel, "When the list changes").selectOption("count");
   await expect(field(panel, "New sensor unit (optional)")).toHaveValue("");
   await button(panel, "Add sensor").click();

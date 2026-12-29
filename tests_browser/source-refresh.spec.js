@@ -52,14 +52,14 @@ test("manual refresh updates the configured source card", async ({ page }) => {
   const shadow = page.locator("web-data-assistant-panel").locator(":scope");
   const card = shadow.locator(".source-card").filter({ hasText: "Weather API" });
 
-  await expect(card.locator(".health")).toContainText("Source unavailable");
-  await expect(card).toContainText("Last success: Never");
+  await expect(card.locator(".health")).toContainText("Website unavailable");
+  await expect(card).toContainText("Last update · Never");
 
   await card.getByRole("button", { name: "Try now" }).click();
 
   await expect(card.locator(".health")).toHaveClass(/available/);
-  await expect(card.locator(".health")).toContainText("Available");
-  await expect(card).not.toContainText("Last success: Never");
+  await expect(card.locator(".health")).toContainText("Working");
+  await expect(card).not.toContainText("Last update · Never");
 
   const refreshMessage = await page.evaluate(() =>
     window.__webDataMessages.find((message) => message.type === "web_data_assistant/refresh_source")
@@ -110,7 +110,7 @@ test("failed manual refresh keeps the existing source card and re-enables refres
 
   await expect(shadow.locator(".error")).toContainText("Refresh request failed");
   await expect(card).toBeVisible();
-  await expect(card.locator(".health")).toContainText("Source unavailable");
-  await expect(card).toContainText("Last success: Never");
+  await expect(card.locator(".health")).toContainText("Website unavailable");
+  await expect(card).toContainText("Last update · Never");
   await expect(refresh).toBeEnabled();
 });

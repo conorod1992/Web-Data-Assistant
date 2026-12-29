@@ -11,7 +11,7 @@ test("edit manual JSON paths, whole-list operations and stored text policy witho
 }) => {
   const panel = await mount(page);
   await edit(panel);
-  await button(panel, "Separate sensors").click();
+  await button(panel, "Create a sensor for each value").click();
   await field(panel, "JSON path").fill("/corrected");
   await button(panel, "Add JSON path").click();
   await field(panel, "JSON path").last().fill("/news/body");
@@ -115,13 +115,13 @@ test("switch nested objects and split structured fields without stringifying the
     },
   });
   await start(panel);
-  await button(panel, "Load JSON").click();
+  await button(panel, "Show readings").click();
   await panel.locator("#json-filter").fill("nothing matches me");
   await expect(panel.getByText("No matching values.")).toBeVisible();
-  await button(panel, "Import object as attributes").click();
+  await button(panel, "Keep a complete group of data").click();
   await field(panel, "Object to import").selectOption("/group");
   await expect(panel.getByText(/This object is too large/)).toBeVisible();
-  await button(panel, "Separate sensors").click();
+  await button(panel, "Create a sensor for each value").click();
   await button(panel, "Create in Home Assistant").click();
   const [saved] = await calls(page, "create_source");
   expect(saved.entities).toMatchObject([{ path: "/group/items", value_type: "json" }]);
@@ -171,7 +171,7 @@ test("change POST settings then filter embedded data and switch back to a scalar
   await field(panel, "Request method").selectOption("POST");
   await field(panel, "Body format").selectOption("json");
   await field(panel, "Request body").fill('{"query":1}');
-  await button(panel, "Find embedded data").click();
+  await button(panel, "Look for hidden data").click();
   await field(panel, "Filter embedded data").pressSequentially("Dub");
   await expect(panel.locator(".match")).toHaveCount(1);
   await panel.locator(".match").click();
@@ -182,7 +182,7 @@ test("change POST settings then filter embedded data and switch back to a scalar
   await field(panel, "Use an embedded list").uncheck();
   await field(panel, "New sensor name").fill("City");
   await button(panel, "Add sensor").click();
-  await field(panel, "URL").fill("https://example.test/changed");
+  await field(panel, "Website address").fill("https://example.test/changed");
   await expect(panel.getByText(/Search again to refresh/)).toBeVisible();
   await button(panel, "Save changes").click();
   const [change] = await calls(page, "update_source");
@@ -197,7 +197,7 @@ test("a blank cURL import, a closed header editor and a repeated source tab pres
 }) => {
   const panel = await mount(page);
   await start(panel);
-  await button(panel, "JSON / API").click();
+  await button(panel, "Data link (JSON / API)").click();
   await panel.getByText("Paste cURL or use today’s date").click();
   await button(panel, "Fill from cURL").click();
   await expect(panel.getByRole("alert")).toContainText("Start with curl");
@@ -205,7 +205,7 @@ test("a blank cURL import, a closed header editor and a repeated source tab pres
   const raw = panel.locator("summary").filter({ hasText: "Raw headers JSON" });
   await raw.click();
   await raw.click();
-  await expect(field(panel, "URL")).toHaveValue("https://example.test/ok");
+  await expect(field(panel, "Website address")).toHaveValue("https://example.test/ok");
   expect(await calls(page, "preview_json")).toEqual([]);
 });
 
@@ -217,7 +217,7 @@ test("a missing embedded document is distinct from a network failure and duplica
   });
   await start(panel);
   await button(panel, "Web page").click();
-  await button(panel, "Find embedded data").click();
+  await button(panel, "Look for hidden data").click();
   await expect(panel.getByText(/No JSON blocks/)).toBeVisible();
   await field(panel, "Current text or value").fill("price");
   await button(panel, "Find matches").evaluate((b) => {
@@ -307,7 +307,7 @@ test("choosing another suggested selector preserves dynamic selection and an unq
   await expect(panel.locator(".value-preview")).toHaveText("Converted value: 1");
   await field(panel, "New sensor name").fill("Total");
   await field(panel, "When the list changes").selectOption("sum");
-  await panel.getByText("Advanced selector options").click();
+  await panel.getByText("Change how this value is found").click();
   await expect(panel.getByText("Selected sample: (Empty text)")).toBeVisible();
   const radios = panel.locator("input[name=candidate]");
   await radios.last().check();
@@ -340,7 +340,7 @@ test("refreshing and repairing a root path do not overwrite other cards", async 
   const cards = panel.locator(".source-card");
   await button(cards.first(), "Refresh now").click();
   await expect(cards.first()).toContainText("retained");
-  await button(panel, "Repair").click();
+  await button(panel, "Fix reading").click();
   await expect(panel.getByText(/Current stored path/)).toContainText("(root)");
   await panel.locator(".repair-option input").first().check();
   await page.evaluate(() => (window.replies.list_sources = { delay: true }));
