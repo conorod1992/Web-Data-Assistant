@@ -119,7 +119,12 @@ class WebDataCoordinator(DataUpdateCoordinator[ExtractionResult]):
         except WebDataError as err:
             self._failures += 1
             self._set_issue("source_down", self._failures >= 3)
+            # HA suppresses listener updates on consecutive failures. Publish
+            # a changed reason while keeping identical failures quiet.
+            changed = not self.last_update_success and self.last_source_error != str(err)
             self.last_source_error = str(err)
+            if changed:
+                self.async_update_listeners()
             raise UpdateFailed(str(err)) from err
 
         self._last_url = url

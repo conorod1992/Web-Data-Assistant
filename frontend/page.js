@@ -73,15 +73,15 @@ function matchMode(p, row, repair = false) {
       })}
       ${row.operation ? listFields(p, row, true) : nothing}
     `;
-  const count = row.observedCount ?? row.expected_match_count;
+  const count = row.expected_match_count ?? row.observedCount;
   const modes = {
-    ...(count ? { strict: "Strict · expect " + count + " matches" } : {}),
+    ...(count != null ? { strict: count ? "Strict · expect " + count + " matches" : "Strict" } : {}),
     flexible: "Flexible · keep index",
     ...(repair ? {} : operations),
   };
   return html`${select(
       "When the list changes",
-      row.operation || (row.expected_match_count ? "strict" : "flexible"),
+      row.operation || (row.expected_match_count != null ? "strict" : "flexible"),
       modes,
       (v) => {
         row.observedCount = count;
@@ -122,7 +122,7 @@ function pageRow(p, d, row) {
         ${input("Stored selector", row.selector, (v) => update("selector", v))}
         ${row.embedded_path == null ? input("Attribute to read", row.attribute, (v) => update("attribute", v), { placeholder: "Leave empty for text" }) : row.operation ? nothing : input("Embedded JSON path", row.embedded_path, (v) => update("embedded_path", v))}
         ${!row.operation || row.embedded_path != null ? input("Stored match index", row.index, (v) => update("index", v), { type: "number", min: 0 }) : nothing}
-        ${row.expected_match_count ? input("Expected matches", row.expected_match_count, (v) => update("expected_match_count", Number(v)), { type: "number", min: 1 }) : nothing}
+        ${row.expected_match_count != null ? input("Expected matches", row.expected_match_count, (v) => update("expected_match_count", v), { type: "number", min: 1 }) : nothing}
       </div>
     </details>
   </article>`;

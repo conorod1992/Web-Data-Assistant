@@ -400,6 +400,12 @@ async def test_diagnostic_entity_keeps_errors_available_without_exposing_extract
         assert diag.state == "source_error"
         assert "401" in diag.attributes["source_error"]
         assert "extraction_error" not in diag.attributes
+        fetch.side_effect = WebDataConnectionError("Source returned HTTP 404")
+        await entry.runtime_data.async_refresh()
+        diag = hass.states.get(status)
+        assert "404" in diag.attributes["source_error"]
+        await entry.runtime_data.async_refresh()
+        assert hass.states.get(status) is diag
         fetch.side_effect = None
         fetch.return_value = response(**{"secret-field": "Dublin"})
         await entry.runtime_data.async_refresh()
@@ -409,4 +415,4 @@ async def test_diagnostic_entity_keeps_errors_available_without_exposing_extract
         assert hass.states.get(reading).state == "14.6"
         await entry.runtime_data.async_refresh()
         assert hass.states.get(status) is diag
-        assert fetch.await_count == 4
+        assert fetch.await_count == 6

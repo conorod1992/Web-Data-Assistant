@@ -87,10 +87,12 @@ function remove(panel, draft, row) {
 
 function pathField(panel, draft, row) {
   return input("JSON path", row.path, (v) => {
-    draft.savedFields.delete(row.path);
+    // The tree caches its own rows. A separate document or list sensor may
+    // share the path, but must never become the row for a new tree selection.
+    if (draft.savedFields.get(row.path) === row) draft.savedFields.delete(row.path);
     row.path = v;
     row.sample = draft.result?.values.find((item) => item.path === v);
-    draft.savedFields.set(v, row);
+    if (draft.fields.includes(row)) draft.savedFields.set(v, row);
     panel.touch();
   });
 }

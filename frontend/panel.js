@@ -31,6 +31,7 @@ class WebDataAssistantPanel extends LitElement {
   items = [];
   draft = null;
   generation = 0;
+  recipeRevision = 0;
   listRequest = 0;
   get hass() {
     return this._hass;
@@ -160,6 +161,7 @@ class WebDataAssistantPanel extends LitElement {
     });
   }
   share(mode) {
+    this.recipeRevision++;
     this.sharing = mode;
     this.recipe = this.shareError = "";
     this.requestUpdate();
@@ -179,17 +181,24 @@ class WebDataAssistantPanel extends LitElement {
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   }
   async readFile(file) {
-    if (!file) return;
+    if (!file || this.sharing !== "import") return;
+    const revision = ++this.recipeRevision;
+    this.recipe = this.shareError = "";
+    this.requestUpdate();
     try {
       if (file.size > 2_000_000) throw Error("Choose a recipe smaller than 2 MB.");
-      this.recipe = await file.text();
-      this.shareError = "";
+      const contents = await file.text();
+      if (revision !== this.recipeRevision) return;
+      this.recipe = contents;
     } catch (e) {
+      if (revision !== this.recipeRevision) return;
       this.shareError = e.message;
     }
     this.requestUpdate();
   }
   async importSource() {
+    if (this.busy || this.sharing !== "import") return;
+    const revision = this.recipeRevision;
     this.busy = "import";
     this.requestUpdate();
     const id = ++this.generation;
@@ -197,11 +206,12 @@ class WebDataAssistantPanel extends LitElement {
       if (this.recipe.length > 2_000_000) throw Error("Choose a recipe smaller than 2 MB.");
       const recipe = JSON.parse(this.recipe);
       const config = await this.hass.callWS({ type: domain + "import_source", recipe });
-      if (this.sharing === "import" && id === this.generation) this.transition("import", config);
+      if (revision === this.recipeRevision && id === this.generation) this.transition("import", config);
     } catch (e) {
+      if (revision !== this.recipeRevision || id !== this.generation) return;
       this.shareError = e instanceof SyntaxError ? "Paste valid recipe JSON." : e.message;
     } finally {
-      this.busy = null;
+      if (id === this.generation) this.busy = null;
       this.requestUpdate();
     }
   }

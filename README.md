@@ -4,7 +4,7 @@ Turn JSON APIs and web pages into Home Assistant sensors. Choose values from a r
 
 ## Install and get started
 
-This custom integration targets Home Assistant 2026.9 or later. The 0.6.0 changes are in development.
+Web Data Assistant 0.6.0 targets Home Assistant 2026.9 or later.
 
 1. For a tagged release, add [this repository](https://github.com/conorod1992/Web-Data-Assistant) to HACS as a custom integration repository and download Web Data Assistant. To test a branch manually, copy its entire `custom_components/web_data_assistant` folder into your Home Assistant `config/custom_components` directory. The compiled panel is included.
 2. Restart Home Assistant. As an administrator, go to **Settings → Devices & services → Add integration → Web Data Assistant**.

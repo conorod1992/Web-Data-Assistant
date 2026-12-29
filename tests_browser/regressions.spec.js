@@ -388,6 +388,25 @@ test("filtering items by a field previews a result before creation", async ({ pa
   expect((await calls(page, "test_source"))[0].entities).toEqual(created.entities);
 });
 
+test("a cancelled file read cannot replace the next exported recipe", async ({ page }) => {
+  const panel = await mount(page);
+  await button(panel, "Import").click();
+  await page.evaluate(() => {
+    File.prototype.text = () => new Promise((resolve) => (window.finishFile = resolve));
+  });
+  await field(panel, "Recipe file").setInputFiles({
+    name: "source.json",
+    mimeType: "application/json",
+    buffer: Buffer.from("{}"),
+  });
+  await button(panel, "Cancel").click();
+  await button(panel.locator(".source-card").first(), "Export").click();
+  const recipe = field(panel, "Source recipe");
+  const original = await recipe.inputValue();
+  await page.evaluate(() => window.finishFile("Contents of a cancelled import"));
+  await expect(recipe).toHaveValue(original, { timeout: 1000 });
+});
+
 test("export review and import create an unconnected new draft", async ({ page }) => {
   const panel = await mount(page);
   await button(panel.locator(".source-card").first(), "Export").click();
@@ -417,6 +436,50 @@ test("temperature asks for a unit and never sends an unqualified device class", 
   await expect(panel.getByText(/Enter a unit.*°C/)).toBeVisible();
   await button(panel, "Create in Home Assistant").click();
   expect((await calls(page, "create_source"))[0].entities[0].device_class).toBeUndefined();
+});
+
+test("clearing a strict match count keeps the field editable and blocks an invalid save", async ({
+  page,
+}) => {
+  const panel = await mount(page, {
+    config: {
+      source_type: "scrape",
+      entities: [{ name: "Headline", key: "story", selector: "li", index: 2, expected_match_count: 10 }],
+    },
+  });
+  await button(panel.locator(".source-card").first(), "Edit").click();
+  await panel.getByText("Edit extraction", { exact: true }).click();
+  const count = field(panel, "Expected matches");
+  await count.clear();
+  await expect(count).toBeFocused();
+  await expect(button(panel, "Save changes")).toBeDisabled();
+  await count.pressSequentially("1");
+  await expect(button(panel, "Save changes")).toBeDisabled();
+  await count.pressSequentially("2");
+  await field(panel, "When the list changes").selectOption("flexible");
+  await field(panel, "When the list changes").selectOption("strict");
+  await expect(count).toHaveValue("12");
+  await button(panel, "Save changes").click();
+  expect((await calls(page, "update_source"))[0].entities[0].expected_match_count).toBe(12);
+});
+
+test("a stored document and a new reading on the same JSON path stay independent", async ({ page }) => {
+  const panel = await mount(page, {
+    config: { entities: [{ key: "doc", path: "", name: "Document", value_type: "json" }] },
+  });
+  await button(panel.locator(".source-card").first(), "Edit").click();
+  await button(panel, "Load JSON").click();
+  const path = "/weather/rows/0/temperature";
+  await field(panel, "JSON path").fill(path);
+  await field(panel, "Search values").fill("rows[0]");
+  await panel.locator(".json-check").check();
+  await expect(button(panel, "Save changes")).toBeEnabled();
+  await button(panel, "Save changes").click();
+  const [msg] = await calls(page, "update_source");
+  expect(msg.entities).toEqual([
+    expect.objectContaining({ path, name: "Temperature", value_type: "text" }),
+    { path, name: "Document", key: "doc", value_type: "json" },
+  ]);
 });
 
 test("a repaired headline can keep its index when new items appear", async ({ page }) => {

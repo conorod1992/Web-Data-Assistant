@@ -202,14 +202,23 @@ export function sources(p) {
                 aria-label="Source recipe"
                 .value=${p.recipe}
                 ?readonly=${p.sharing !== "import"}
-                @input=${(e) => (p.recipe = e.target.value)}
+                @input=${(e) => {
+                  p.recipeRevision++;
+                  p.recipe = e.target.value;
+                  p.shareError = "";
+                  p.requestUpdate();
+                }}
               ></textarea>
             </label>
             ${error(p.shareError)}
             <div class="actions">
               ${
                 p.sharing === "import"
-                  ? html`<button class="primary" ?disabled=${!!p.busy} @click=${() => p.importSource()}>
+                  ? html`<button
+                      class="primary"
+                      ?disabled=${!!p.busy || !p.recipe.trim()}
+                      @click=${() => p.importSource()}
+                    >
                       Review import
                     </button>`
                   : html`<button class="primary" @click=${() => p.download()}>Download JSON</button>`

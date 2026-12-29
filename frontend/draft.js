@@ -74,7 +74,7 @@ export function asEntity(row) {
   }
   if (row.selector) {
     item.index = Number(row.index || 0);
-    if (row.expected_match_count != null) item.expected_match_count = row.expected_match_count;
+    if (row.expected_match_count != null) item.expected_match_count = Number(row.expected_match_count);
   }
   if (row.operation) {
     if (row.filter_path != null) {
@@ -333,6 +333,13 @@ export class Draft {
     if (new Set(entities.map((e) => e.key)).size !== entities.length)
       return "Each sensor needs a unique key.";
     for (const e of entities) {
+      if (this.form.source_type === "scrape" && !e.selector?.trim())
+        return "Enter a selector for each page reading.";
+      if (
+        e.expected_match_count != null &&
+        (!Number.isSafeInteger(e.expected_match_count) || e.expected_match_count <= e.index)
+      )
+        return "Expected matches must be a whole number greater than the match index.";
       if (e.device_class === "temperature" && !["°C", "°F", "K"].includes(e.unit))
         return "Choose °C, °F or K for temperature.";
       if (e.selector && (!Number.isInteger(e.index) || e.index < 0))
