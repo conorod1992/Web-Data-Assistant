@@ -5,20 +5,10 @@ const PANEL_SCRIPT = path.resolve(
   __dirname,
   "../custom_components/web_data_assistant/frontend/web-data-assistant-panel.js"
 );
-const LIFECYCLE_SCRIPT = path.resolve(
-  __dirname,
-  "../custom_components/web_data_assistant/frontend/source-lifecycle.js"
-);
-const SETUP_UX_SCRIPT = path.resolve(
-  __dirname,
-  "../custom_components/web_data_assistant/frontend/source-setup-ux.js"
-);
 
 async function mountPanel(page, { lifecycle = false } = {}) {
   await page.setContent("<web-data-assistant-panel></web-data-assistant-panel>");
   await page.addScriptTag({ path: PANEL_SCRIPT });
-  await page.addScriptTag({ path: LIFECYCLE_SCRIPT });
-  await page.addScriptTag({ path: SETUP_UX_SCRIPT });
   await page.evaluate(({ lifecycleMode }) => {
     window.__webDataMessages = [];
     window.__webDataUpdated = false;
@@ -161,7 +151,7 @@ test("editing a JSON source preloads its config and preserves unchanged entity k
   await card.getByRole("button", { name: "Edit" }).click();
 
   await expect(shadow.getByLabel("Source name")).toHaveValue("Weather API");
-  await expect(shadow.getByLabel("URL")).toHaveValue("https://user:password@example.test/weather?token=secret");
+  await expect(shadow.getByLabel("URL", { exact: true })).toHaveValue("https://user:password@example.test/weather?token=secret");
   await shadow.getByText("Advanced request settings", { exact: true }).click();
   await expect(shadow.getByLabel("Header name 1")).toHaveValue("Authorization");
   await expect(shadow.getByLabel("Header value 1")).toHaveValue("Bearer abc");
@@ -206,7 +196,7 @@ test("duplicating a source preloads a copy and creates a separate source", async
 
   await expect(shadow.getByRole("heading", { name: "Duplicate source" })).toBeVisible();
   await expect(shadow.getByLabel("Source name")).toHaveValue("Weather API copy");
-  await expect(shadow.getByLabel("URL")).toHaveValue("https://user:password@example.test/weather?token=secret");
+  await expect(shadow.getByLabel("URL", { exact: true })).toHaveValue("https://user:password@example.test/weather?token=secret");
   await shadow.getByText("Advanced request settings", { exact: true }).click();
   await expect(shadow.getByLabel("Header name 1")).toHaveValue("Authorization");
   await expect(shadow.getByLabel("Header value 1")).toHaveValue("Bearer abc");

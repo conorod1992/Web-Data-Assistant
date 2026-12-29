@@ -5,25 +5,10 @@ const PANEL_SCRIPT = path.resolve(
   __dirname,
   "../custom_components/web_data_assistant/frontend/web-data-assistant-panel.js"
 );
-const SETUP_UX_SCRIPT = path.resolve(
-  __dirname,
-  "../custom_components/web_data_assistant/frontend/source-setup-ux.js"
-);
-const JSON_UX_SCRIPT = path.resolve(
-  __dirname,
-  "../custom_components/web_data_assistant/frontend/source-json-ux.js"
-);
-const LIFECYCLE_SCRIPT = path.resolve(
-  __dirname,
-  "../custom_components/web_data_assistant/frontend/source-lifecycle.js"
-);
 
 async function mountPanel(page, { lifecycle = false } = {}) {
   await page.setContent("<web-data-assistant-panel></web-data-assistant-panel>");
   await page.addScriptTag({ path: PANEL_SCRIPT });
-  if (lifecycle) await page.addScriptTag({ path: LIFECYCLE_SCRIPT });
-  await page.addScriptTag({ path: SETUP_UX_SCRIPT });
-  await page.addScriptTag({ path: JSON_UX_SCRIPT });
   await page.evaluate(({ lifecycleMode }) => {
     window.__webDataMessages = [];
     window.__updated = false;
@@ -114,9 +99,10 @@ async function mountPanel(page, { lifecycle = false } = {}) {
 test("numeric JSON sensors receive conservative native Home Assistant suggestions", async ({ page }) => {
   await mountPanel(page);
   const shadow = page.locator("web-data-assistant-panel").locator(":scope");
+  await shadow.getByRole("button", { name: "Add source" }).click();
 
   await shadow.getByLabel("Source name").fill("Weather");
-  await shadow.getByLabel("URL").fill("https://example.test/weather.json");
+  await shadow.getByLabel("URL", { exact: true }).fill("https://example.test/weather.json");
   await shadow.getByRole("button", { name: "Load JSON" }).click();
 
   await shadow.locator('.json-check[data-path="/current/temperature"]').check();
@@ -157,9 +143,10 @@ test("numeric JSON sensors receive conservative native Home Assistant suggestion
 test("cumulative energy gets energy and total-increasing suggestions", async ({ page }) => {
   await mountPanel(page);
   const shadow = page.locator("web-data-assistant-panel").locator(":scope");
+  await shadow.getByRole("button", { name: "Add source" }).click();
 
   await shadow.getByLabel("Source name").fill("Meter");
-  await shadow.getByLabel("URL").fill("https://example.test/meter.json");
+  await shadow.getByLabel("URL", { exact: true }).fill("https://example.test/meter.json");
   await shadow.getByRole("button", { name: "Load JSON" }).click();
 
   await shadow.locator('.json-check[data-path="/meter/total_consumption"]').check();
@@ -183,9 +170,10 @@ test("cumulative energy gets energy and total-increasing suggestions", async ({ 
 test("native metadata can be explicitly disabled", async ({ page }) => {
   await mountPanel(page);
   const shadow = page.locator("web-data-assistant-panel").locator(":scope");
+  await shadow.getByRole("button", { name: "Add source" }).click();
 
   await shadow.getByLabel("Source name").fill("Weather");
-  await shadow.getByLabel("URL").fill("https://example.test/weather.json");
+  await shadow.getByLabel("URL", { exact: true }).fill("https://example.test/weather.json");
   await shadow.getByRole("button", { name: "Load JSON" }).click();
   await shadow.locator('.json-check[data-path="/current/humidity"]').check();
   await shadow.locator('.json-unit[data-path="/current/humidity"]').fill("%");
@@ -206,9 +194,10 @@ test("native metadata can be explicitly disabled", async ({ page }) => {
 test("aggregate JSON state receives native metadata suggestions", async ({ page }) => {
   await mountPanel(page);
   const shadow = page.locator("web-data-assistant-panel").locator(":scope");
+  await shadow.getByRole("button", { name: "Add source" }).click();
 
   await shadow.getByLabel("Source name").fill("Weather Summary");
-  await shadow.getByLabel("URL").fill("https://example.test/weather.json");
+  await shadow.getByLabel("URL", { exact: true }).fill("https://example.test/weather.json");
   await shadow.getByRole("button", { name: "Load JSON" }).click();
   await shadow.getByRole("button", { name: /One sensor \+ attributes/ }).click();
   await shadow.locator('.json-check[data-path="/current/temperature"]').check();

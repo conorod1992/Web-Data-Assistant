@@ -2,12 +2,10 @@ const path = require("node:path");
 const { test, expect } = require("@playwright/test");
 
 const PANEL_SCRIPT = path.resolve(__dirname, "../custom_components/web_data_assistant/frontend/web-data-assistant-panel.js");
-const LIFECYCLE_SCRIPT = path.resolve(__dirname, "../custom_components/web_data_assistant/frontend/source-lifecycle.js");
 
 async function mountPanel(page, sources, refreshedSource = null) {
   await page.setContent("<web-data-assistant-panel></web-data-assistant-panel>");
   await page.addScriptTag({ path: PANEL_SCRIPT });
-  await page.addScriptTag({ path: LIFECYCLE_SCRIPT });
   await page.evaluate(({ initialSources, refreshed }) => {
     window.__refreshCalls = 0;
     const panel = document.querySelector("web-data-assistant-panel");
@@ -59,7 +57,6 @@ test("source outage explains retention and Try now can clear the issue", async (
   await expect(card).toContainText("remain valid until");
   await expect(card.getByRole("button", { name: "Try now" })).toBeVisible();
 
-  await card.getByText("Technical details", { exact: true }).click();
   await expect(card).toContainText("Source returned HTTP 503");
 
   await card.getByRole("button", { name: "Try now" }).click();
@@ -121,7 +118,6 @@ test("extraction issue names the sensor and configured target", async ({ page })
   await expect(card).toContainText("source loaded successfully");
   await expect(card.getByRole("button", { name: "Repair" })).toBeVisible();
 
-  await card.getByText("Technical details", { exact: true }).click();
   await expect(card).toContainText("State path: /current/humidity");
   await expect(card).toContainText("Object key 'humidity' was not found");
 });

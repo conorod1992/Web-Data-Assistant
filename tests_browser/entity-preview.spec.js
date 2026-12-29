@@ -5,15 +5,10 @@ const PANEL_SCRIPT = path.resolve(
   __dirname,
   "../custom_components/web_data_assistant/frontend/web-data-assistant-panel.js"
 );
-const SETUP_UX_SCRIPT = path.resolve(
-  __dirname,
-  "../custom_components/web_data_assistant/frontend/source-setup-ux.js"
-);
 
 async function mountPanel(page, { scrape = false } = {}) {
   await page.setContent("<web-data-assistant-panel></web-data-assistant-panel>");
   await page.addScriptTag({ path: PANEL_SCRIPT });
-  await page.addScriptTag({ path: SETUP_UX_SCRIPT });
   await page.evaluate(({ scrapeMode }) => {
     window.__webDataMessages = [];
     const panel = document.querySelector("web-data-assistant-panel");
@@ -58,9 +53,10 @@ async function mountPanel(page, { scrape = false } = {}) {
 test("preview mirrors separate JSON sensor definitions and updates live", async ({ page }) => {
   await mountPanel(page);
   const shadow = page.locator("web-data-assistant-panel").locator(":scope");
+  await shadow.getByRole("button", { name: "Add source" }).click();
 
   await shadow.getByLabel("Source name").fill("Weather API");
-  await shadow.getByLabel("URL").fill("https://example.test/weather.json");
+  await shadow.getByLabel("URL", { exact: true }).fill("https://example.test/weather.json");
   await shadow.getByRole("button", { name: "Load JSON" }).click();
 
   await shadow.locator(".json-row").filter({ hasText: "temperature" }).locator("input[type=checkbox]").check();
@@ -95,6 +91,8 @@ test("preview mirrors separate JSON sensor definitions and updates live", async 
       path: "/temperature",
       value_type: "number",
       unit: "°C",
+      device_class: "temperature",
+      state_class: "measurement",
     },
     {
       key: "humidity",
@@ -102,6 +100,8 @@ test("preview mirrors separate JSON sensor definitions and updates live", async 
       path: "/humidity",
       value_type: "number",
       unit: "%",
+      device_class: "humidity",
+      state_class: "measurement",
     },
   ]);
 });
@@ -109,9 +109,10 @@ test("preview mirrors separate JSON sensor definitions and updates live", async 
 test("preview shows aggregate JSON state and attributes", async ({ page }) => {
   await mountPanel(page);
   const shadow = page.locator("web-data-assistant-panel").locator(":scope");
+  await shadow.getByRole("button", { name: "Add source" }).click();
 
   await shadow.getByLabel("Source name").fill("Weather Summary");
-  await shadow.getByLabel("URL").fill("https://example.test/weather.json");
+  await shadow.getByLabel("URL", { exact: true }).fill("https://example.test/weather.json");
   await shadow.getByRole("button", { name: "Load JSON" }).click();
 
   await shadow.getByRole("button", { name: /One sensor \+ attributes/ }).click();
@@ -138,9 +139,12 @@ test("preview shows aggregate JSON state and attributes", async ({ page }) => {
       key: "weather_summary",
       name: "Weather Summary",
       value_type: "number",
+      optional_attributes: ["humidity"],
       attributes: { humidity: "/humidity" },
       path: "/temperature",
       unit: "°C",
+      device_class: "temperature",
+      state_class: "measurement",
     },
   ]);
 });
@@ -148,10 +152,11 @@ test("preview shows aggregate JSON state and attributes", async ({ page }) => {
 test("preview shows current scraped value from the same entity payload", async ({ page }) => {
   await mountPanel(page, { scrape: true });
   const shadow = page.locator("web-data-assistant-panel").locator(":scope");
+  await shadow.getByRole("button", { name: "Add source" }).click();
 
   await shadow.getByRole("button", { name: /Web page/ }).click();
   await shadow.getByLabel("Source name").fill("Carlow Weather");
-  await shadow.getByLabel("URL").fill("https://example.test/weather");
+  await shadow.getByLabel("URL", { exact: true }).fill("https://example.test/weather");
   await shadow.getByLabel("Current text or value").fill("14°C");
   await shadow.getByRole("button", { name: "Find matches" }).click();
   await shadow.getByLabel("New sensor name").fill("Temperature");
@@ -174,8 +179,10 @@ test("preview shows current scraped value from the same entity payload", async (
       name: "Temperature",
       selector: ".temperature",
       index: 0,
-      value_type: "text",
+      value_type: "number",
       unit: "°C",
+      device_class: "temperature",
+      state_class: "measurement",
     },
   ]);
 });
@@ -184,9 +191,10 @@ test("preview shows current scraped value from the same entity payload", async (
 test("preview explains structured object attributes and Loaded state", async ({ page }) => {
   await mountPanel(page);
   const shadow = page.locator("web-data-assistant-panel").locator(":scope");
+  await shadow.getByRole("button", { name: "Add source" }).click();
 
   await shadow.getByLabel("Source name").fill("Weather Object");
-  await shadow.getByLabel("URL").fill("https://example.test/weather.json");
+  await shadow.getByLabel("URL", { exact: true }).fill("https://example.test/weather.json");
   await shadow.getByRole("button", { name: "Load JSON" }).click();
   await shadow.getByRole("button", { name: /Import object as attributes/ }).click();
 
@@ -210,6 +218,7 @@ test("preview explains structured object attributes and Loaded state", async ({ 
       key: "weather_object",
       name: "Weather Object",
       value_type: "text",
+      optional_attributes: ["temperature", "humidity"],
       attributes: {
         temperature: "/temperature",
         humidity: "/humidity",

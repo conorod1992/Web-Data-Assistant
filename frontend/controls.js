@@ -1,0 +1,417 @@
+import { html, nothing } from "lit";
+import { ifDefined } from "lit/directives/if-defined.js";
+import { repeat } from "lit/directives/repeat.js";
+import { classes, statistics, suggest } from "./metadata.js";
+import { numericOp, operations, asEntity } from "./draft.js";
+import { dayLink, httpAddress, rawHeaders, parseCurl } from "./request.js";
+
+export function input(label, value, onInput, opt = {}) {
+  return html`<label class="field"
+    >${label}
+    <input
+      type=${opt.type || "text"}
+      .value=${String(value ?? "")}
+      class=${opt.cls || ""}
+      aria-label=${label}
+      id=${ifDefined(opt.id)}
+      data-path=${ifDefined(opt.path)}
+      min=${ifDefined(opt.min)}
+      max=${ifDefined(opt.max)}
+      maxlength=${ifDefined(opt.limit)}
+      autocomplete="off"
+      spellcheck="false"
+      placeholder=${opt.placeholder || ""}
+      @input=${(e) => onInput(e.target.value)}
+    />
+  </label>`;
+}
+
+export function select(label, value, options, onChange, cls = "") {
+  return html`<label class="field"
+    >${label}<select aria-label=${label} class=${cls} @change=${(e) => onChange(e.target.value)}>
+      ${Object.entries(options).map(([v, text]) => html`<option value=${v} .selected=${value === v}>${text}</option>`)}
+    </select></label
+  >`;
+}
+
+export function check(label, checked, change) {
+  return html`<label class="check"
+    ><input
+      type="checkbox"
+      .checked=${Boolean(checked)}
+      @change=${(e) => change(e.target.checked)}
+    />${label}</label
+  >`;
+}
+export const error = (msg) =>
+  msg ? html`<div role="alert" class="notice error">${msg}</div>` : nothing;
+export const status = (msg) => (msg ? html`<div role="status" class="notice">${msg}</div>` : nothing);
+const policies = {
+  truncate: "Truncate and keep full text",
+  attribute_only: "Store full text as an attribute",
+  unavailable: "Mark unavailable",
+};
+
+export function requestView(p, d) {
+  const f = d.form,
+    repair = d.mode === "repair";
+  const set = (key, v) => {
+    f[key] = v;
+    p.requestChanged(d);
+  };
+  const guard = (fn) => {
+    try {
+      fn();
+      d.requestError = "";
+    } catch (e) {
+      d.requestError = e.message;
+    }
+    p.requestUpdate();
+  };
+  const http = httpAddress(f.url);
+  return html`<section class="card stack">
+    <h2>1. Source</h2>
+    <fieldset class="stack" ?disabled=${repair}>
+      ${
+        d.mode === "create"
+          ? html`<div class="tabs">
+              ${[
+                ["json", "JSON / API"],
+                ["scrape", "Web page"],
+              ].map(
+                ([value, label]) =>
+                  html` <button
+                    data-source=${value}
+                    aria-pressed=${f.source_type === value}
+                    class=${f.source_type === value ? "active" : ""}
+                    @click=${() => {
+                      if (f.source_type !== value) {
+                        f.source_type = value;
+                        d.resetResults();
+                        p.requestUpdate();
+                      }
+                    }}
+                  >
+                    ${label}
+                  </button>`,
+              )}
+            </div>`
+          : nothing
+      }
+      <div class="grid">
+        ${input(
+          "Source name",
+          f.source_name,
+          (v) => {
+            f.source_name = v;
+            p.touch();
+          },
+          { limit: 100, placeholder: "Dublin weather" },
+        )}
+        ${input("URL", f.url, (v) => set("url", v), { type: "url", placeholder: "https://example.org/weather" })}
+      </div>
+      ${
+        !repair
+          ? html`<details>
+              <summary>Paste cURL or use today’s date</summary>
+              <div class="stack">
+                <p>
+                  Use <code>{today}</code> for YYYY-MM-DD or combine <code>{yyyy}</code>,
+                  <code>{mm}</code> and <code>{dd}</code>. Home Assistant uses its local date on each
+                  request.
+                </p>
+                <label class="field"
+                  >cURL command<textarea
+                    aria-label="cURL command"
+                    spellcheck="false"
+                    .value=${d.curl || ""}
+                    @input=${(e) => (d.curl = e.target.value)}
+                  ></textarea>
+                </label>
+                <p class="hint">
+                  Paste a literal GET or POST request. Import replaces the connection fields. Review the
+                  address, headers and body before testing.
+                </p>
+                <div>
+                  <button
+                    @click=${() =>
+                      guard(() => {
+                        Object.assign(f, parseCurl(d.curl || ""));
+                        d.curl = "";
+                        d.raw = null;
+                        p.requestChanged(d);
+                      })}
+                  >
+                    Fill from cURL
+                  </button>
+                </div>
+              </div>
+            </details>`
+          : nothing
+      }
+      <details>
+        <summary>Advanced request settings</summary>
+        <div class="stack">
+          <div class="grid">
+            ${select("Request method", f.method, { GET: "GET", POST: "POST" }, (v) => set("method", v))}
+            ${f.method === "POST" ? select("Body format", f.body_format, { auto: "Detect JSON or text", json: "JSON", form: "Form (URL-encoded)", text: "Plain text", custom: "Custom Content-Type" }, (v) => set("body_format", v)) : nothing}
+          </div>
+          ${
+            f.method === "POST"
+              ? html`<label class="field"
+                    >Request body<textarea
+                      spellcheck="false"
+                      .value=${f.payload}
+                      @input=${(e) => set("payload", e.target.value)}
+                    ></textarea>
+                  </label>
+                  <small
+                    >Explicit Content-Type headers take precedence. Form bodies use
+                    name=value&amp;key=value.</small
+                  >`
+              : nothing
+          }
+          <div class="head">
+            <h3>Headers</h3>
+            <button @click=${() => set("headers", [...f.headers, ["", ""]])}>Add header</button>
+          </div>
+          ${repeat(
+            f.headers,
+            (row) => row,
+            (row, i) =>
+              html`<div class="header-row">
+                ${input("Header name " + (i + 1), row[0], (v) => {
+                  row[0] = v;
+                  p.requestChanged(d);
+                })}
+                ${input(
+                  "Header value " + (i + 1),
+                  row[1],
+                  (v) => {
+                    row[1] = v;
+                    p.requestChanged(d);
+                  },
+                  { type: "password" },
+                )}
+                <button
+                  @click=${() =>
+                    set(
+                      "headers",
+                      f.headers.filter((r) => r !== row),
+                    )}
+                >
+                  Remove
+                </button>
+              </div>`,
+          )}
+          <details>
+            <summary
+              @click=${(e) => {
+                if (!e.currentTarget.parentElement.open) {
+                  d.raw = JSON.stringify(Object.fromEntries(f.headers), null, 2);
+                  p.requestUpdate();
+                }
+              }}
+            >
+              Raw headers JSON
+            </summary>
+            <div class="stack">
+              <textarea
+                aria-label="Raw headers JSON"
+                spellcheck="false"
+                .value=${d.raw ?? ""}
+                @input=${(e) => (d.raw = e.target.value)}
+              ></textarea>
+              <div>
+                <button @click=${() => guard(() => set("headers", rawHeaders(d.raw)))}>
+                  Apply JSON
+                </button>
+              </div>
+            </div>
+          </details>
+          ${check("Verify SSL certificate", f.verify_ssl, (v) => set("verify_ssl", v))}
+          ${!f.verify_ssl ? html`<small class="warning">Certificate verification is off. Only use this for trusted local services.</small>` : nothing}
+        </div>
+      </details>
+    </fieldset>
+    ${f.method === "POST" ? html`<p class="notice warning">Preview, testing, saving and polling send real POST requests. Use a read-only API endpoint.</p>` : nothing}
+    ${error(d.requestError)}
+    ${
+      f.source_type === "json"
+        ? html`<div class="actions">
+            <button class="primary" ?disabled=${d.loading} @click=${() => p.loadJSON(d)}>
+              ${d.loading ? "Loading…" : "Load JSON"}
+            </button>
+            ${d.mode === "edit" ? html`<small>Load a fresh sample without replacing saved selections.</small>` : nothing}
+          </div>`
+        : html`<div class="actions">
+            <a
+              class="link"
+              href=${http ? dayLink(f.url, p.hass) : nothing}
+              rel="noopener noreferrer"
+              target="_blank"
+              >Open page ↗</a
+            >
+            <small>Open the real site in another tab to copy the value you want.</small>
+          </div>`
+    }
+  </section>`;
+}
+
+export function behaviour(p, d) {
+  const f = d.form;
+  const set = (k, v) => {
+    f[k] = v;
+    p.touch();
+  };
+  return html`<section class="card stack">
+    <h2>Refresh and availability</h2>
+    <div class="grid">
+      ${input("Update interval (minutes)", f.scan_interval, (v) => set("scan_interval", v), { type: "number", min: 1, max: 1440 })}
+      ${select("If the source cannot be reached", f.failure_mode, { unavailable: "Mark unavailable", keep_last: "Keep last value" }, (v) => set("failure_mode", v))}
+      ${f.failure_mode === "keep_last" ? input("Maximum age of retained value (minutes)", f.max_stale_minutes, (v) => set("max_stale_minutes", v), { type: "number", min: 1, max: 525600, placeholder: "No limit" }) : nothing}
+      ${select("Default handling if a state exceeds 255 characters", f.long_text_policy, policies, (v) => set("long_text_policy", v))}
+    </div>
+  </section>`;
+}
+
+function suggestions(items, hint) {
+  return {
+    auto: hint && items[hint] ? "Suggested: " + items[hint] : "Automatic (no suggestion)",
+    none: "None",
+    ...items,
+  };
+}
+
+export function settings(p, row, kind = "json") {
+  const state = kind === "state",
+    page = kind === "page",
+    draft = kind === "draft";
+  const type = row.value_type;
+  const set = (k, v) => {
+    row[k] = v;
+    row.configured = true;
+    if (k === "unit" && v.trim() && row.value_type === "text") {
+      row.value_type = "number";
+      row.device_class = row.state_class = "auto";
+    }
+    if (k === "value_type") {
+      if (v !== "number") row.unit = "";
+      row.device_class = row.state_class = "auto";
+    }
+    p.touch();
+  };
+  const hint = suggest(row);
+  const types = {
+    text: "Text",
+    number: "Number",
+    boolean: "True / false text",
+    binary: "On/off (binary sensor)",
+    date: "Date",
+    timestamp: "Date and time",
+  };
+  const devices = Object.fromEntries(classes);
+  const binary = {
+    none: "Generic on/off",
+    door: "Door",
+    window: "Window",
+    opening: "Opening",
+    moisture: "Moisture",
+    motion: "Motion",
+    occupancy: "Occupancy",
+    connectivity: "Connectivity",
+    problem: "Problem",
+    power: "Power",
+    running: "Running",
+    battery: "Low battery",
+  };
+  return html`<div class="grid">
+      ${
+        state
+          ? nothing
+          : input(draft ? "New sensor name" : "Sensor name", row.name, (v) => set("name", v), {
+              cls: page ? "scrape-added-name" : "json-name",
+              path: row.path,
+              limit: 150,
+            })
+      }
+      ${type === "json" ? nothing : select("Value type", type, numericOp(row.operation) ? { number: "Number" } : types, (v) => set("value_type", v))}
+      ${
+        ["text", "number"].includes(type)
+          ? input(
+              state ? "State unit (optional)" : draft ? "New sensor unit (optional)" : "Unit (optional)",
+              row.unit,
+              (v) => set("unit", v),
+              {
+                cls: page ? "scrape-added-unit" : "json-unit",
+                path: row.path,
+                limit: 100,
+                placeholder: "e.g. °C",
+              },
+            )
+          : nothing
+      }
+      ${
+        type === "number"
+          ? html`
+              ${select("Number format", row.number_format || "auto", { auto: "Automatic", decimal_dot: "Decimal point · 1,234.56", decimal_comma: "Decimal comma · 1.234,56" }, (v) => set("number_format", v))}
+              ${select("Home Assistant type", row.device_class || "auto", suggestions(devices, hint.deviceClass), (v) => set("device_class", v))}
+              ${select("Statistics behavior", row.state_class || "auto", suggestions(statistics, hint.stateClass), (v) => set("state_class", v))}
+            `
+          : nothing
+      }
+      ${type === "binary" ? select("Binary sensor type", row.device_class === "auto" ? "none" : row.device_class || "none", binary, (v) => set("device_class", v)) : nothing}
+      ${type === "text" ? select("Long text handling", row.long_text_policy || "", { "": "Source default", ...policies }, (v) => set("long_text_policy", v)) : nothing}
+    </div>
+    ${
+      ["number", "text"].includes(type) &&
+      hint.deviceClass &&
+      !row.unit &&
+      (!row.device_class || row.device_class === "auto")
+        ? html`<p class="hint">
+            Enter a unit${hint.deviceClass === "temperature" ? " (°C, °F or K)" : ""} to use the
+            suggested ${devices[hint.deviceClass] || hint.deviceClass} type. Without one, no device type
+            is assigned.
+          </p>`
+        : nothing
+    }
+    ${type === "timestamp" ? html`<small>Use an ISO timestamp with a time zone, such as 2026-12-29T14:30:00Z.</small>` : nothing}
+    ${type === "date" ? html`<small>Use a date such as 2026-12-29.</small>` : nothing}
+    ${
+      row.sample?.preview !== undefined &&
+      !row.sample.stored &&
+      !p.draft?.outdated &&
+      type !== "text" &&
+      type !== "json" &&
+      !row.operation
+        ? html`<wda-value-preview
+            .sample=${{ hass: p.hass, raw: row.sample, entity: asEntity({ ...row, key: row.key || "sample", name: row.name || "Sample" }) }}
+          ></wda-value-preview>`
+        : nothing
+    }`;
+}
+
+export function listFields(p, row, embedded = false) {
+  const set = (k, v) => {
+    row[k] = v;
+    if (numericOp(row.operation)) row.value_type = "number";
+    p.touch();
+  };
+  return html`<div class="grid">
+    ${input("Array path", embedded ? row.embedded_path : row.path, (v) => set(embedded ? "embedded_path" : "path", v), { placeholder: "Leave empty for root array" })}
+    ${select("List operation", row.operation, operations, (v) => set("operation", v))}
+    ${check("Filter by content", row.filter_path != null, (v) => {
+      row.filter_value = "";
+      set("filter_path", v ? "/name" : null);
+    })}
+    ${row.operation !== "count" ? input("Return field", row.item_path, (v) => set("item_path", v), { placeholder: "/temperature or empty for the item" }) : nothing}
+    ${
+      row.filter_path != null
+        ? html`
+            ${input("Where field", row.filter_path, (v) => set("filter_path", v), { placeholder: "/name" })}
+            ${input("Equals", row.filter_value, (v) => set("filter_value", v), { placeholder: "Dublin" })}
+          `
+        : nothing
+    }
+  </div>`;
+}

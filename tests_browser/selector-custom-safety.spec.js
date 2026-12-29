@@ -1,6 +1,6 @@
 const path = require("node:path");
 const { test, expect } = require("@playwright/test");
-const SCRIPT = path.resolve(__dirname, "../custom_components/web_data_assistant/frontend/source-selector-ux.js");
+const SCRIPT = path.resolve(__dirname, "../custom_components/web_data_assistant/frontend/web-data-assistant-panel.js");
 
 async function mount(page, { attribute = null, delayed = false } = {}) {
   await page.setContent("<wda-selector-options></wda-selector-options>");

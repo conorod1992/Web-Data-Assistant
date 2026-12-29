@@ -27,9 +27,10 @@ async function mountPanel(page, responses = {}) {
 test("web scrape workflow opens the real page and does not render an iframe", async ({ page }) => {
   await mountPanel(page);
   const shadow = page.locator("web-data-assistant-panel").locator(":scope");
+  await shadow.getByRole("button", { name: "Add source" }).click();
   await shadow.getByRole("button", { name: /Web page/ }).click();
   await shadow.getByLabel("Source name").fill("Carlow Temperature");
-  await shadow.getByLabel("URL").fill("https://example.test/weather");
+  await shadow.getByLabel("URL", { exact: true }).fill("https://example.test/weather");
 
   const openPage = shadow.getByRole("link", { name: /Open page/ });
   await expect(openPage).toHaveAttribute("href", "https://example.test/weather");
@@ -62,9 +63,10 @@ test("guided scrape text search disambiguates multiple visible matches", async (
   });
 
   const shadow = page.locator("web-data-assistant-panel").locator(":scope");
+  await shadow.getByRole("button", { name: "Add source" }).click();
   await shadow.getByRole("button", { name: /Web page/ }).click();
   await shadow.getByLabel("Source name").fill("Carlow Current Temperature");
-  await shadow.getByLabel("URL").fill("https://example.test/weather");
+  await shadow.getByLabel("URL", { exact: true }).fill("https://example.test/weather");
   await shadow.getByLabel("Current text or value").fill("14°C");
   await shadow.getByRole("button", { name: "Find matches" }).click();
 
@@ -95,7 +97,9 @@ test("guided scrape text search disambiguates multiple visible matches", async (
       name: "Current Temperature",
       selector: ".current-temperature",
       index: 0,
-      value_type: "text",
+      value_type: "number",
+      device_class: "temperature",
+      state_class: "measurement",
       unit: "°C",
     },
   ]);
@@ -124,9 +128,10 @@ test("no-match scrape search can be retried without reloading a page preview", a
   });
 
   const shadow = page.locator("web-data-assistant-panel").locator(":scope");
+  await shadow.getByRole("button", { name: "Add source" }).click();
   await shadow.getByRole("button", { name: /Web page/ }).click();
   await shadow.getByLabel("Source name").fill("Carlow Temperature");
-  await shadow.getByLabel("URL").fill("https://example.test/weather");
+  await shadow.getByLabel("URL", { exact: true }).fill("https://example.test/weather");
 
   await shadow.getByLabel("Current text or value").fill("99°C");
   await shadow.getByRole("button", { name: "Find matches" }).click();
@@ -143,9 +148,10 @@ test("no-match scrape search can be retried without reloading a page preview", a
 test("empty scrape text search is rejected before a request", async ({ page }) => {
   await mountPanel(page);
   const shadow = page.locator("web-data-assistant-panel").locator(":scope");
+  await shadow.getByRole("button", { name: "Add source" }).click();
   await shadow.getByRole("button", { name: /Web page/ }).click();
   await shadow.getByLabel("Source name").fill("Carlow Temperature");
-  await shadow.getByLabel("URL").fill("https://example.test/weather");
+  await shadow.getByLabel("URL", { exact: true }).fill("https://example.test/weather");
   await shadow.getByRole("button", { name: "Find matches" }).click();
 
   await expect(shadow.locator(".error")).toContainText("Enter the current text or value to find.");
@@ -182,9 +188,10 @@ test("multiple scraped values become separate sensors from one source", async ({
   });
 
   const shadow = page.locator("web-data-assistant-panel").locator(":scope");
+  await shadow.getByRole("button", { name: "Add source" }).click();
   await shadow.getByRole("button", { name: /Web page/ }).click();
   await shadow.getByLabel("Source name").fill("Carlow Weather");
-  await shadow.getByLabel("URL").fill("https://example.test/weather");
+  await shadow.getByLabel("URL", { exact: true }).fill("https://example.test/weather");
 
   await shadow.getByLabel("Current text or value").fill("14°C");
   await shadow.getByRole("button", { name: "Find matches" }).click();
@@ -230,15 +237,17 @@ test("multiple scraped values become separate sensors from one source", async ({
       name: "Temperature",
       selector: ".temperature",
       index: 0,
-      value_type: "text",
+      value_type: "number",
+      device_class: "temperature",
+      state_class: "measurement",
       unit: "°C",
     },
     {
-      key: "relative_humidity",
+      key: "humidity",
       name: "Relative Humidity",
       selector: ".humidity",
       index: 0,
-      value_type: "text",
+      value_type: "number",
       unit: "% RH",
     },
   ]);
@@ -261,9 +270,10 @@ test("the same scraped page element cannot be added twice", async ({ page }) => 
   });
 
   const shadow = page.locator("web-data-assistant-panel").locator(":scope");
+  await shadow.getByRole("button", { name: "Add source" }).click();
   await shadow.getByRole("button", { name: /Web page/ }).click();
   await shadow.getByLabel("Source name").fill("Carlow Weather");
-  await shadow.getByLabel("URL").fill("https://example.test/weather");
+  await shadow.getByLabel("URL", { exact: true }).fill("https://example.test/weather");
 
   for (const name of ["Temperature", "Temperature Copy"]) {
     await shadow.getByLabel("Current text or value").fill("14°C");
