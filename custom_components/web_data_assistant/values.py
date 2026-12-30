@@ -8,6 +8,7 @@ import unicodedata
 from datetime import UTC, date, datetime, tzinfo
 from decimal import Decimal, InvalidOperation
 from email.utils import parsedate_to_datetime
+from itertools import islice
 from typing import Any
 
 from .const import (
@@ -20,6 +21,8 @@ from .const import (
 )
 from .models import WebDataEntityConfig
 
+_NUMBER_LIMIT = 256
+_SEARCH_LIMIT = 4096
 _INVALID_NUMBER = "Expected a finite number. Check the unit and number format."
 # A symbol may be shared by several currencies. Never attach a conflicting
 # measurement unit to a price or silently convert one currency to another.
@@ -135,13 +138,11 @@ def number_format(sample: Any, unit: str | None) -> str:
 
 def _normalise_number(text: str, unit: str | None, fmt: str) -> str:
     """Remove a known suffix and verify grouping before dropping separators."""
-    if len(text) > 256:
+    if len(text) > _NUMBER_LIMIT:
         raise ValueError(_INVALID_NUMBER)
     text = " ".join(text.split()).replace("−", "-").replace("µ", "μ")
     unit = (unit or "").replace("µ", "μ")
     text = text.replace("º", "°")
-    if text.startswith("US$"):
-        text = "USD" + text[3:]
     if unit == "m³" and text.endswith("m3"):
         text = text[:-2] + "m³"
     if unit == "m²" and text.endswith("m2"):
@@ -162,6 +163,8 @@ def _normalise_number(text: str, unit: str | None, fmt: str) -> str:
     sign = ""
     if text.startswith(("+", "-")):
         sign, text = text[0], text[1:].lstrip()
+    if text.startswith("US$"):
+        text = "USD" + text[3:]
     symbol = None
     if text[:3] in _CURRENCY_SYMBOLS:
         code = text[:3]
@@ -228,7 +231,7 @@ def parse_number(value: Any, unit: str | None = None, fmt: str = "auto") -> int 
 
 
 _TOKEN = re.compile(
-    r"[-+−]?(?:(?:US\$|[£$€¥₹]|(?<![A-Za-z])(?:GBP|USD|EUR|INR|JPY))\s*[-+−]?)?(?:\d{1,3}(?:[ \u00a0\u202f]\d{3})+(?:[.,]\d+)?|\d+(?:[.,]\d+)*|[.,]\d+)(?:[eE][+-]?\d+)?(?:\s*p(?:/kWh)?(?![/\w]))?"
+    r"(?:−\s*|(?:^|(?<=[:=(]))\s*[+-]\s*|[+-])?(?:(?:US\$|[£$€¥₹]|(?<![A-Za-z])(?:GBP|USD|EUR|INR|JPY))\s*(?:[-+−]\s*)?)?(?:\d{1,3}(?:[ \u00a0\u202f]\d{3})+(?:[.,]\d+)?|\d+(?:[.,]\d+)*|[.,]\d+)(?:[eE][+-]?\d+)?(?:\s*p(?:/kWh)?(?![/\w]))?"
 )
 
 
@@ -237,10 +240,13 @@ def numeric_sample(value: Any, config: WebDataEntityConfig) -> Any:
     if config.number_index is not None:
         if not isinstance(value, str):
             raise ValueError("Choose a text reading to extract a number.")
-        tokens = _TOKEN.findall(value[:4096])
-        if config.number_index >= len(tokens):
+        # Read ahead by one maximum token so the search boundary cannot
+        # silently turn a price like 12.99 into 12 or drop its exponent.
+        tokens = _TOKEN.finditer(value, 0, _SEARCH_LIMIT + _NUMBER_LIMIT)
+        token = next(islice(tokens, config.number_index, None), None)
+        if token is None or token.start() >= _SEARCH_LIMIT:
             raise ValueError("The selected number is missing from this text.")
-        value = tokens[config.number_index]
+        value = token[0]
     return value
 
 

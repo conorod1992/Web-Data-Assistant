@@ -62,13 +62,10 @@ export function numberExample(locale) {
 
 // Keep this ordered selection in sync with _TOKEN in values.py.
 export function numbersIn(text) {
-  return (
-    String(text)
-      .slice(0, 4096)
-      .match(
-        /[-+−]?(?:(?:US\$|[£$€¥₹]|(?<![A-Za-z])(?:GBP|USD|EUR|INR|JPY))\s*[-+−]?)?(?:\d{1,3}(?:[ \u00a0\u202f]\d{3})+(?:[.,]\d+)?|\d+(?:[.,]\d+)*|[.,]\d+)(?:[eE][+-]?\d+)?(?:\s*p(?:\/kWh)?(?![\/\w]))?/g,
-      ) || []
+  const tokens = String(text).slice(0, 4096 + 256).matchAll(
+    /(?:−\s*|(?:^|(?<=[:=(]))\s*[+-]\s*|[+-])?(?:(?:US\$|[£$€¥₹]|(?<![A-Za-z])(?:GBP|USD|EUR|INR|JPY))\s*(?:[-+−]\s*)?)?(?:\d{1,3}(?:[ \u00a0\u202f]\d{3})+(?:[.,]\d+)?|\d+(?:[.,]\d+)*|[.,]\d+)(?:[eE][+-]?\d+)?(?:\s*p(?:\/kWh)?(?![\/\w]))?/g,
   );
+  return Array.from(tokens).filter((token) => token.index < 4096).map((token) => token[0].trim());
 }
 
 export function needsFormat(row) {

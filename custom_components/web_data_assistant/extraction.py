@@ -172,12 +172,34 @@ _HIDDEN_STYLE = re.compile(
 )
 
 
+def _concealed(tag: Tag) -> bool:
+    return tag.has_attr("hidden") or bool(_HIDDEN_STYLE.search(tag.get("style", "")))
+
+
 def _hidden(tag: Tag) -> bool:
-    return (
-        tag.name in _NON_VISIBLE_TEXT_TAGS
-        or tag.has_attr("hidden")
-        or bool(_HIDDEN_STYLE.search(tag.get("style", "")))
-    )
+    return tag.name in _NON_VISIBLE_TEXT_TAGS or _concealed(tag)
+
+
+def _visible_targets(matches: list[Tag]) -> list[Tag]:
+    """Respect hidden ancestors without excluding explicit selectors like head > title."""
+    visible = []
+    # Soup tags compare by content. Cache by identity so identical siblings
+    # inside different containers cannot inherit each other's visibility.
+    cache: dict[int, bool] = {}
+    for tag in matches:
+        node = tag
+        trail = []
+        while node is not None and id(node) not in cache:
+            trail.append(id(node))
+            if _concealed(node) or node.name == "template":
+                break
+            node = node.parent
+        hidden = node is not None and cache.get(id(node), True)
+        for key in trail:
+            cache[key] = hidden
+        if not hidden:
+            visible.append(tag)
+    return visible
 
 
 def _joined_text(chunks: list[str]) -> str:
@@ -346,6 +368,9 @@ def _html_tag_value(selected: Tag, attribute: str | None = None) -> str:
         if isinstance(value, list):
             return " ".join(str(item) for item in value)
         return str(value)
+    # Keep stored indices tied to the same DOM nodes, even when a sibling hides.
+    if not _visible_targets([selected]):
+        raise ValueError("The selected element is hidden. Check the page or choose another match.")
     return _visible_text(selected)
 
 
@@ -511,11 +536,16 @@ def _page_value(soup: BeautifulSoup, entity: WebDataEntityConfig) -> Any:
     if entity.operation and entity.embedded_path is None:
         validate_html_selector(entity.selector)
         matches = soup.select(entity.selector)
+        if not entity.attribute:
+            matches = _visible_targets(matches)
         if entity.operation == "count":
             return len(matches)
         if entity.operation in ("first", "last") and matches:
             matches = [matches[-1 if entity.operation == "last" else 0]]
-        values = [_html_tag_value(tag, entity.attribute) for tag in matches]
+        values = [
+            _html_tag_value(tag, entity.attribute) if entity.attribute else _visible_text(tag)
+            for tag in matches
+        ]
         return _select(values, entity)
 
     selected, _ = _selected_html_tag(

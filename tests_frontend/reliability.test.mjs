@@ -183,6 +183,15 @@ test("existing metadata stays opted out when editing a price and switching types
   );
 });
 
+test("number choices preserve signs, ranges and complete boundary tokens", () => {
+  assert.deepEqual(numbersIn("Balance: − 12.99"), ["− 12.99"]);
+  assert.deepEqual(numbersIn("Balance: - 12.99"), ["- 12.99"]);
+  assert.deepEqual(numbersIn("Balance: £- 12.99"), ["£- 12.99"]);
+  assert.deepEqual(numbersIn("Range 10 - 15"), ["10", "15"]);
+  assert.deepEqual(numbersIn("x".repeat(4094) + "12.99 then 20"), ["12.99"]);
+  assert.deepEqual(numbersIn("x".repeat(4096) + "12.99"), []);
+});
+
 test("common units, price qualifiers and stored conversion choices", () => {
   assert.equal(infer({ preview: "Dec 29, 2026" }).value_type, "date");
   assert.equal(infer({ preview: "Tue, 29 Dec 2026 14:30:00 GMT" }).value_type, "timestamp");

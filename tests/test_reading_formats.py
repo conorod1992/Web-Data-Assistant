@@ -9,6 +9,7 @@ from custom_components.web_data_assistant.extraction import (
     extract_html_entities,
     extract_json_entities,
     find_html_text_matches,
+    preview_html_selector,
 )
 from custom_components.web_data_assistant.models import WebDataEntityConfig as Entity
 from custom_components.web_data_assistant.values import (
@@ -110,6 +111,65 @@ def test_page_boundaries_and_hidden_content():
     }
 
 
+@pytest.mark.parametrize(
+    "hidden", ["hidden", 'style="DISPLAY: none !important"', 'style="visibility:hidden"']
+)
+def test_polling_distinguishes_hidden_fixed_and_dynamic_matches(hidden):
+    html = (
+        f'<div {hidden}><b class="price" data-value="999">999</b></div>'
+        '<b class="price">12</b><b class="price">16</b>'
+        f'<b class="price" {hidden}>1000</b>'
+        '<script hidden type="application/json">{"price": 7}</script>'
+    )
+    assert not find_html_text_matches(html, "999")
+    with pytest.raises(ValueError, match="hidden"):
+        preview_html_selector(html, ".price", 0)
+    assert preview_html_selector(html, ".price", 1)["match_count"] == 4
+    rows = [
+        Entity("fixed", "Fixed", selector=".price", expected_match_count=4),
+        Entity("flexible", "Flexible", selector=".price", index=3),
+        Entity("live", "Live", selector=".price", index=1),
+        Entity("attr", "Attribute", selector=".price", attribute="data-value"),
+        Entity("dynamic", "Dynamic", selector=".price", attribute="data-value", operation="first"),
+        Entity("json", "JSON", selector="script", embedded_path="/price", value_type="number"),
+        *[
+            Entity(op, op, selector=".price", operation=op, value_type="number")
+            for op in ("first", "last", "count", "sum", "average")
+        ],
+    ]
+    result = extract_html_entities(html, rows)
+    assert set(result.extraction_errors) == {"fixed", "flexible"}
+    assert result.values == {
+        "live": "12",
+        "attr": "999",
+        "dynamic": "999",
+        "json": 7,
+        "first": 12,
+        "last": 16,
+        "count": 2,
+        "sum": 28,
+        "average": 14,
+    }
+    restored = extract_html_entities(html.replace(hidden, ""), rows)
+    assert restored.values["fixed"] == "999"
+    assert restored.values["count"] == 4
+    concealed = extract_html_entities(f"<div hidden>{html}</div>", rows)
+    assert concealed.values["count"] == 0
+    assert "first" in concealed.extraction_errors
+    assert "last" in concealed.extraction_errors
+
+
+def test_hidden_ancestors_do_not_change_explicit_metadata_or_sibling_identity():
+    page = (
+        "<head><title>Station</title></head>"
+        "<template><b>3</b></template>"
+        "<div hidden><b>3</b><b>3</b></div><div><b>3</b><b>3</b></div>"
+    )
+    assert preview_html_selector(page, "head > title")["text"] == "Station"
+    row = Entity("cost", "Cost", selector="b", operation="sum", value_type="number")
+    assert extract_html_entities(page, [row]).values == {"cost": 6}
+
+
 def test_repeated_hour_and_rounding():
     zone = ZoneInfo("Europe/Dublin")
     for mode, hour in [("first", 0), ("second", 1)]:
@@ -204,6 +264,13 @@ def test_unit_spacing_is_relaxed_only_during_lookup(page, query):
             {},
             datetime(2026, 12, 29, 14, 30, tzinfo=UTC),
         ),
+        ("number", "Balance: − 12.99", {"number_index": 0}, -12.99),
+        ("number", "Balance: - 12.99", {"number_index": 0}, -12.99),
+        ("number", "Balance: £- 12.99", {"number_index": 0, "unit": "GBP"}, -12.99),
+        ("number", "- US$12.99", {"number_index": 0, "unit": "USD"}, -12.99),
+        ("number", "Range 10 - 15", {"number_index": 1}, 15),
+        ("number", "x" * 4094 + "12.99", {"number_index": 0}, 12.99),
+        ("number", "x" * 4095 + "1e3", {"number_index": 0}, 1000),
         ("number", "Only 1 234,56 remaining", {"number_index": 0}, 1234.56),
         ("number", "Was £14.99 now £12.99", {"number_index": 1, "unit": "GBP"}, 12.99),
         ("number", "1,234 reviews", {"number_format": "decimal_dot", "number_index": 0}, 1234),
@@ -243,6 +310,8 @@ def test_new_types_across_sources_and_saved_definitions(kind, raw, opts, expecte
     [
         ("binary", "closed or open", {"word_match": "contains"}),
         ("binary", "alone", {"word_match": "contains"}),
+        ("number", "x" * 4096 + "12.99", {"number_index": 0}),
+        ("number", "x" * 4095 + "2" * 257, {"number_index": 0}),
         ("number", "Only 2", {"number_index": 1}),
         ("number", {"key": 3}, {"number_index": 0}),
         ("number", "£2", {"pence": True, "unit": "GBP"}),
