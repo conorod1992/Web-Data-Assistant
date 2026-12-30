@@ -2,14 +2,21 @@ import { html, nothing } from "lit";
 import { repeat } from "lit/directives/repeat.js";
 import "./selector.js";
 import { input, select, settings, status, error, check, listFields } from "./controls.js";
-import { dataType, operations, setOperation } from "./draft.js";
+import { dataType, operations, setOperation, sameReading } from "./draft.js";
+import { suggestedFormat, needsFormat } from "./metadata.js";
 import { request } from "./request.js";
 
 export function choose(p, d, match, preserve = false) {
+  if (!preserve && d.hasPendingEdits) {
+    if (d.selected === match) return;
+    if (!confirm("Replace the reading you’re setting up? Its name and settings will be lost.")) return;
+  }
+  if (d.matches.includes(match)) d.outdated = false;
   d.selected = match;
   const row = (preserve && d.pendingPage) || { name: "", value_type: dataType(match.value_type) };
   Object.assign(row, {
     selector: match.selector,
+    hiddenTarget: match.hidden,
     index: match.index || 0,
     attribute: match.attribute,
     embedded_path: match.embedded_path,
@@ -26,23 +33,14 @@ export function choose(p, d, match, preserve = false) {
   p.touch();
 }
 
-function add(p, d) {
+export function add(p, d) {
   const row = d.pendingPage;
-  const repeated = d.pageRows.find(
-    (item) =>
-      item.selector === row.selector &&
-      Number(item.index || 0) === Number(row.index || 0) &&
-      item.operation === row.operation &&
-      (item.attribute || "") === (row.attribute || "") &&
-      item.embedded_path === row.embedded_path &&
-      (item.filter_path ?? null) === (row.filter_path ?? null) &&
-      (item.filter_value ?? "") === (row.filter_value ?? "") &&
-      (row.operation === "count" || (item.item_path ?? "") === (row.item_path ?? "")),
-  );
+  const repeated = d.pageRows.some((item) => sameReading(item, row));
   if (repeated) {
     d.error = "That page value has already been added.";
   } else {
     row.key = d.newKey(row.name);
+    if (row.value_type === "number") row.number_format ||= suggestedFormat(row);
     d.pageRows.push(row);
     d.matches = [];
     d.selected = null;
@@ -88,9 +86,14 @@ function matchMode(p, row, repair = false) {
         row.flexible = v === "flexible";
         row.expected_match_count = v === "strict" ? count : undefined;
         setOperation(row, operations[v] ? v : undefined);
+        if (row.operation && row.hiddenTarget) row.include_hidden ??= true;
         p.touch();
       },
     )}
+    ${row.operation && !row.attribute ? check("Include hidden matches", !!row.include_hidden, (value) => {
+      row.include_hidden = value;
+      p.touch();
+    }) : nothing}
     <small
       >${repair ? "Flexible keeps this index as matches are added or removed." : "Choose First for a changing list such as headlines. Strict stops if the match count changes. Flexible keeps the selected index."}</small
     >`;
@@ -132,9 +135,10 @@ export async function searchPage(p, d, embedded = false) {
   if (d.loading) return;
   const id = ++d.seq;
   d.pageFilter = d.error = d.status = "";
-  d.selected = d.pendingPage = d.picker = null;
+  if (!d.hasPendingEdits) d.selected = d.pendingPage = d.picker = null;
   d.matches = [];
   d.loading = true;
+  d.discovering = embedded;
   p.requestUpdate();
   try {
     const search_text = d.search.trim();
@@ -146,15 +150,14 @@ export async function searchPage(p, d, embedded = false) {
     });
     if (d !== p.draft || id !== d.seq) return;
     d.matches = result.matches;
-    d.discovering = embedded;
-    d.outdated = false;
+    if (!d.hasPendingEdits) d.outdated = false;
     d.pageRows.forEach((row) => (row.sample = null));
     d.status = d.matches.length
       ? "Found " + d.matches.length + " specific match" + (d.matches.length === 1 ? "" : "es") + "."
       : embedded
         ? "No JSON blocks or supported attributes were found."
         : "That text was not found in the page response. Try a shorter phrase or look for embedded data.";
-    if (d.matches.length === 1) choose(p, d, d.matches[0]);
+    if (d.matches.length === 1 && !d.matches[0].hidden && !d.hasPendingEdits) choose(p, d, d.matches[0]);
   } catch (e) {
     if (id === d.seq) d.error = e.message || "Unable to search the page.";
   } finally {
@@ -175,6 +178,11 @@ export function pageView(p, d) {
       d.search,
       (v) => {
         d.search = v;
+        if (d.loading && !d.discovering) {
+          d.seq++;
+          d.loading = false;
+          p.requestUpdate();
+        }
       },
       { placeholder: "e.g. 14.6 °C", limit: 500 },
     )}
@@ -188,7 +196,7 @@ export function pageView(p, d) {
     ${status(d.loading ? "Reading the page…" : d.status)}
     ${d.outdated ? html`<p class="notice warning">The connection changed. Search again to refresh the sample from this page.</p>` : nothing}
     ${
-      d.matches.length > 1
+      d.matches.length > 1 || (d.matches.length === 1 && d.selected !== d.matches[0])
         ? html` ${
               d.discovering
                 ? input(
@@ -213,7 +221,7 @@ export function pageView(p, d) {
                       class=${d.selected === m ? "match active" : "match"}
                       @click=${() => choose(p, d, m)}
                     >
-                      <strong>${m.text}</strong><span>${m.context}</span>
+                      <strong>${m.text}</strong><span>${m.hidden ? "Hidden on the page · " : ""}${m.context}</span>
                     </button>`,
                 )}
             </div>`
@@ -236,7 +244,7 @@ export function pageView(p, d) {
         : nothing
     }
     ${error(d.error)}
-    ${!repair && d.selected ? html`<div><button class="primary" ?disabled=${!d.pendingPage.name.trim()} @click=${() => add(p, d)}>Add sensor</button></div>` : nothing}
+    ${!repair && d.selected ? html`<div><button class="primary" ?disabled=${d.loading || !d.pendingPage.name.trim() || needsFormat(d.pendingPage)} @click=${() => add(p, d)}>Add sensor</button></div>` : nothing}
     ${
       d.pageRows.length
         ? html`<h3>Values from this page</h3>

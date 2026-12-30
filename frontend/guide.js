@@ -140,7 +140,7 @@ function personalise(g) {
       return html`<article class="setup-reading stack">
         <div class="head">
           <strong class="quantity">${row.sample.preview}</strong>
-          ${meta.device_class ? html`<span class="tag">${devices[meta.device_class]}${meta.state_class ? " · Statistics enabled" : ""}</span>` : nothing}
+          ${meta.device_class || meta.state_class ? html`<span class="tag">${[devices[meta.device_class], meta.state_class && "Statistics enabled"].filter(Boolean).join(" · ")}</span>` : nothing}
         </div>
         ${
           g.example
@@ -165,17 +165,20 @@ function review(g) {
     f = d.form;
   return html`
     ${d.selectedRows.map((row) => {
+      const empty = !g.example && g.reviewSample.empty_keys?.includes(row.key);
       const value = g.example
         ? row.sample.preview
         : displayValue(row.value_type, g.reviewSample.values[row.key]);
       return html`<article class="result">
-        <span>${row.name}</span> <strong>${value}${!g.example && row.unit ? " " + row.unit : ""}</strong>
+        <span>${row.name}</span>
+        <strong>${value}${!g.example && row.unit && !empty ? " " + row.unit : ""}</strong>
+        ${empty ? html`<small>This reading is empty. Home Assistant will check again on the next update.</small>` : nothing}
       </article>`;
     })}
     <p>${d.append ? "These readings will be added to" : "From"} <strong>${f.source_name}</strong></p>
     <p>
       Check every ${f.scan_interval} min.
-      ${f.failure_mode === "keep_last" ? (f.max_stale_minutes ? "Keep the last reading for up to " + f.max_stale_minutes + " min if offline." : "Keep the last reading while offline.") : "Mark unavailable while offline."}
+      ${f.failure_mode !== "unavailable" ? "Keep the last reading" + (f.max_stale_minutes ? " for up to " + f.max_stale_minutes + " min" : "") + (f.failure_mode === "keep_last_reading" ? " if the website or reading fails." : " while offline.") : "Mark unavailable while offline."}
     </p>
     ${
       !d.append
@@ -203,27 +206,31 @@ function review(g) {
 }
 
 function problem(g, message, row) {
+  const code = row ? g.d.sample.error_codes?.[row.key] : g.d.saveCode;
   if (g.missing || message.startsWith("Enter ") || message.startsWith("This link did not"))
     return error(message);
   return html`<div role="alert" class="notice error stack">
-    <strong>${advice(message)}</strong>
+    <strong>${advice(message, code)}</strong>
+    ${code === "invalid_unit" || code === "settings" || code === "validation_failed" ? html`<p>${message}</p>` : nothing}
     <details>
       <summary>Technical details</summary>
       <p>${message}</p>
     </details>
     ${g.step === 1 && g.d.append ? html`<p>To change the address or sign-in details, cancel and choose Edit on the source.</p>` : nothing}
     ${
-      row?.value_type === "number"
-        ? html`<button
-            @click=${(e) => {
-              const options = e.currentTarget.closest("article").querySelector(".reading-options");
-              options.open = true;
-              options.querySelector('[aria-label="Number format"]').focus();
-            }}
-          >
-            Choose number format
-          </button>`
-        : nothing
+      code === "missing_reading"
+        ? html`<button @click=${() => g.go(2)}>Choose another reading</button>`
+        : row?.value_type === "number"
+          ? html`<button
+              @click=${(e) => {
+                const options = e.currentTarget.closest("article").querySelector(".reading-options");
+                options.open = true;
+                options.querySelector('[aria-label="Number format"]').focus();
+              }}
+            >
+              Choose number format
+            </button>`
+          : nothing
     }
     ${
       g.step === 1 && !g.d.append

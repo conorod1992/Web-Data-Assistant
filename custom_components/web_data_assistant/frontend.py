@@ -7,6 +7,7 @@ from pathlib import Path
 from homeassistant.components import frontend
 from homeassistant.components.http import StaticPathConfig
 from homeassistant.core import HomeAssistant
+from homeassistant.loader import async_get_integration
 
 from .const import DATA_FRONTEND_REGISTERED, DOMAIN
 from .management import async_register_management_commands
@@ -36,6 +37,7 @@ async def async_register_frontend(hass: HomeAssistant) -> None:
     )
 
     if PANEL_URL_PATH not in hass.data.get("frontend_panels", {}):
+        version = (await async_get_integration(hass, DOMAIN)).version
         frontend.async_register_built_in_panel(
             hass,
             component_name="custom",
@@ -44,12 +46,12 @@ async def async_register_frontend(hass: HomeAssistant) -> None:
             frontend_url_path=PANEL_URL_PATH,
             config={
                 "_panel_custom": {
-                    # The entrypoint imports the panel feature modules, so Home
-                    # Assistant must load it as an ES module rather than a classic script.
+                    # Version the actual bundle. Versioning a wrapper alone leaves its
+                    # static imports in the browser's cache after a HACS upgrade.
                     "name": PANEL_ELEMENT,
                     "embed_iframe": False,
                     "trust_external": False,
-                    "module_url": f"{FRONTEND_URL}/web-data-assistant-panel-entry.js",
+                    "module_url": f"{FRONTEND_URL}/web-data-assistant-panel.js?v={version}",
                 }
             },
             require_admin=True,

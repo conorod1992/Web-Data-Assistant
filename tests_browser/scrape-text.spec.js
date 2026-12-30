@@ -73,6 +73,7 @@ test("guided scrape text search disambiguates multiple visible matches", async (
   await expect(shadow.getByRole("heading", { name: "Add this value as a sensor" })).toBeVisible();
   await shadow.getByLabel("New sensor name").fill("Current Temperature");
   await shadow.getByLabel("New sensor unit (optional)").fill("°C");
+  await shadow.getByLabel("Number format",{exact:true}).selectOption("decimal_dot");
   await shadow.getByRole("button", { name: "Add sensor" }).click();
 
   const createButton = shadow.getByRole("button", { name: "Create in Home Assistant" });
@@ -93,6 +94,7 @@ test("guided scrape text search disambiguates multiple visible matches", async (
       selector: ".current-temperature",
       index: 0,
       value_type: "number",
+      number_format: "decimal_dot",
       device_class: "temperature",
       state_class: "measurement",
       unit: "°C",
@@ -192,6 +194,7 @@ test("multiple scraped values become separate sensors from one source", async ({
   await shadow.getByRole("button", { name: "Find matches" }).click();
   await shadow.getByLabel("New sensor name").fill("Temperature");
   await shadow.getByLabel("New sensor unit (optional)").fill("°C");
+  await shadow.getByLabel("Number format",{exact:true}).selectOption("decimal_dot");
   await shadow.getByRole("button", { name: "Add sensor" }).click();
 
   await expect(shadow.getByRole("heading", { name: "Values from this page", exact: true })).toBeVisible();
@@ -201,6 +204,7 @@ test("multiple scraped values become separate sensors from one source", async ({
   await shadow.getByRole("button", { name: "Find matches" }).click();
   await shadow.getByLabel("New sensor name").fill("Humidity");
   await shadow.getByLabel("New sensor unit (optional)").fill("%");
+  await shadow.getByLabel("Number format",{exact:true}).first().selectOption("decimal_dot");
   await shadow.getByRole("button", { name: "Add sensor" }).click();
 
   await expect(shadow.locator(".scrape-added-name").nth(1)).toHaveValue("Humidity");
@@ -213,6 +217,7 @@ test("multiple scraped values become separate sensors from one source", async ({
   await shadow.getByRole("button", { name: "Find matches" }).click();
   await shadow.getByLabel("New sensor name").fill("Humidity");
   await shadow.getByLabel("New sensor unit (optional)").fill("%");
+  await shadow.getByLabel("Number format",{exact:true}).first().selectOption("decimal_dot");
   await shadow.getByRole("button", { name: "Add sensor" }).click();
 
   const addedNames = shadow.locator(".scrape-added-name");
@@ -233,6 +238,7 @@ test("multiple scraped values become separate sensors from one source", async ({
       selector: ".temperature",
       index: 0,
       value_type: "number",
+      number_format: "decimal_dot",
       device_class: "temperature",
       state_class: "measurement",
       unit: "°C",
@@ -243,6 +249,7 @@ test("multiple scraped values become separate sensors from one source", async ({
       selector: ".humidity",
       index: 0,
       value_type: "number",
+      number_format: "decimal_dot",
       unit: "% RH",
     },
   ]);

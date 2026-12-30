@@ -25,6 +25,31 @@ test("group selected values with the first reading as the state and optional det
   });
 });
 
+test("a raw attribute needs no number format until promoted to the sensor state", async ({ page }) => {
+  const root = await setup(page, {
+    preview_json: {
+      values: [
+        { path: "/city", preview: "Dublin", value_type: "str" },
+        { path: "/price", preview: "€999", value_type: "str" },
+      ],
+    },
+  });
+  await connect(root, false);
+  await root.getByRole("checkbox", { name: /City/ }).check();
+  await root.getByRole("checkbox", { name: /Price/ }).check();
+  await root.getByText("More ways to set up").click();
+  await button(root, "Group selected readings on one sensor").click();
+  const save = button(root, "Create in Home Assistant");
+  await expect(save).toBeEnabled();
+  await root.locator(".json-state").last().check();
+  await expect(save).toBeDisabled();
+  await expect(field(root, "How does the website display larger numbers?")).toBeVisible();
+  await root.locator(".json-state").first().check();
+  await save.click();
+  const [msg] = await calls(page, "create_source");
+  expect(msg.entities[0]).toMatchObject({ path: "/city", attributes: { price: "/price" } });
+});
+
 test("hand off to a calculation with list names and prior selections intact", async ({ page }) => {
   const root = await setup(page, {
     preview_json: {

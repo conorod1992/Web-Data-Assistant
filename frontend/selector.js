@@ -70,7 +70,8 @@ class WdaSelectorOptions extends LitElement {
   configure({ match, state, request, hass, attribute = null, disabled = false, repair = false }) {
     if (this.state !== state) {
       if (this.state) this.state.epoch++;
-      this.attribute = attribute || match?.attribute || null;
+      // Keep the tested attribute with its selector when HA suspends this panel.
+      state.attribute ??= attribute || match?.attribute || "";
     }
     this.match = match;
     this.state = state;
@@ -154,12 +155,12 @@ class WdaSelectorOptions extends LitElement {
         selector,
         index: Number(indexText),
       };
-      if (this.attribute) message.attribute = this.attribute;
+      if (state.attribute) message.attribute = state.attribute;
       const result = await this.hass.callWS(message);
       if (!active()) return;
       if (signature !== JSON.stringify(this.request()))
         throw Error("The request settings changed. Test the selector again.");
-      state.tested = { ...result, signature };
+      state.tested = { ...result, signature, attribute: state.attribute };
     } catch (error) {
       if (active()) state.error = error.message || "The selector could not be tested.";
     } finally {
@@ -182,7 +183,7 @@ class WdaSelectorOptions extends LitElement {
       ) {
         throw Error("The selector or request settings changed. Test again before using it.");
       }
-      this.emitSelection({ ...result, candidates: [], attribute: this.attribute });
+      this.emitSelection({ ...result, candidates: [] });
     } catch (error) {
       this.invalidate();
       this.state.error = error.message;
@@ -195,8 +196,7 @@ class WdaSelectorOptions extends LitElement {
     const current = this.currentCandidate();
     const tested = state.tested;
     const change = (key, value) => {
-      if (key === "attribute") this.attribute = value.trim() || null;
-      else state[key] = value;
+      state[key] = key === "attribute" ? value.trim() : value;
       this.invalidate();
     };
     return html` ${
@@ -268,7 +268,7 @@ class WdaSelectorOptions extends LitElement {
                 type="text"
                 maxlength="200"
                 placeholder="href, content, data-price…"
-                .value=${this.attribute || ""}
+                .value=${state.attribute}
                 ?disabled=${this.disabled || this.lockAttribute}
                 @input=${(e) => change("attribute", e.target.value)}
             /></label>

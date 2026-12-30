@@ -12,9 +12,10 @@ from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
-from .client import WebDataClient, WebDataError, dated_url
+from .client import WebDataClient, WebDataConnectionError, WebDataError, dated_url
 from .const import (
     CONF_ENTITIES,
+    CONF_FAILURE_MODE,
     CONF_HEADERS,
     CONF_METHOD,
     CONF_PAYLOAD,
@@ -24,6 +25,7 @@ from .const import (
     CONF_VERIFY_SSL,
     DEFAULT_SCAN_INTERVAL_MINUTES,
     DOMAIN,
+    FAILURE_KEEP_READING,
     METHOD_GET,
     SOURCE_JSON,
 )
@@ -45,6 +47,9 @@ class WebDataCoordinator(DataUpdateCoordinator[ExtractionResult]):
         self.last_checked: datetime | None = None
         self.last_source_error: str | None = None
         self._failures = 0
+        self._previous_errors: set[str] = set()
+        self._formats: dict[str, str] = {}
+        self.retained_since: dict[str, datetime] = {}
         self._issues: set[str] = set()
         self._last_url: str | None = None
         entry.async_on_unload(self._clear_issues)
@@ -57,13 +62,20 @@ class WebDataCoordinator(DataUpdateCoordinator[ExtractionResult]):
                 entry.data.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL_MINUTES),
             )
         )
+        self.retry_at: datetime | None = None
+        self.manual_retry_at: datetime | None = None
+        # A chain of revisions caused solely by number-format learning.
+        # Each reading learns at most once in this coordinator's lifetime.
+        self.format_updates: dict[str, tuple[str, set[str]]] = {}
+        self._limited = 0
+        self._interval = timedelta(minutes=max(1, interval_minutes))
         super().__init__(
             hass,
             _LOGGER,
             config_entry=entry,
             name=f"{entry.title} source",
             always_update=False,
-            update_interval=timedelta(minutes=max(1, interval_minutes)),
+            update_interval=self._interval,
         )
 
     @property
@@ -98,9 +110,36 @@ class WebDataCoordinator(DataUpdateCoordinator[ExtractionResult]):
             ir.async_delete_issue(self.hass, DOMAIN, issue_id)
             self._issues.discard(key)
 
+    def _checked(self, result: ExtractionResult) -> ExtractionResult:
+        """A 304 confirms the same readings, including any persisting failures."""
+        broken = set(result.extraction_errors)
+        self._set_issue("extraction_failed", bool(self._previous_errors & broken))
+        self._previous_errors = broken
+        self._formats.update(result.number_formats)
+        # A successful request must not restart the age limit of a broken sibling.
+        self.retained_since = {k: t for k, t in self.retained_since.items() if k in broken}
+        mode = self.entry.options.get(CONF_FAILURE_MODE, self.entry.data.get(CONF_FAILURE_MODE))
+        if mode == FAILURE_KEEP_READING and self.data is not None and result is not self.data:
+            for key in broken:
+                if self.data.values.get(key) is not None:
+                    self.retained_since.setdefault(key, self.last_successful_update)
+                    result.values[key] = self.data.values[key]
+                    if key in self.data.attributes:
+                        result.attributes[key] = self.data.attributes[key]
+        self.last_successful_update = dt_util.utcnow()
+        self.last_source_error = None
+        return result
+
     async def _async_update_data(self) -> ExtractionResult:
         """Fetch and extract all configured values."""
-        self.last_checked = dt_util.utcnow()
+        now = dt_util.utcnow()
+        if self.retry_at and now < self.retry_at:
+            self.update_interval = self.retry_at - now
+            raise UpdateFailed(self.last_source_error)
+        self.retry_at = self.manual_retry_at = None
+        self.update_interval = self._interval
+        self.last_checked = now
+        original = self.entry.data
         source_type = self.entry.data[CONF_SOURCE_TYPE]
         method = self.entry.data.get(CONF_METHOD, METHOD_GET)
         url = dated_url(self.entry.data[CONF_URL])
@@ -120,8 +159,22 @@ class WebDataCoordinator(DataUpdateCoordinator[ExtractionResult]):
                 last_modified=self._last_modified if conditional_get else None,
             )
         except WebDataError as err:
+            if isinstance(err, WebDataConnectionError) and err.status == 429:
+                self._limited += 1
+                delay = min(self._interval * 2 ** min(self._limited, 10), timedelta(hours=24))
+                self.update_interval = max(
+                    self._interval, delay, timedelta(seconds=min(err.retry_after or 0, 86400))
+                )
+                self.retry_at = dt_util.utcnow() + self.update_interval
+                self.manual_retry_at = dt_util.utcnow() + timedelta(seconds=30)
+            else:
+                self._limited = 0
             self._failures += 1
-            self._set_issue("source_down", self._failures >= 3)
+            self._set_issue(
+                "source_down",
+                self._failures >= 3
+                or bool(self.retry_at and self.update_interval >= timedelta(days=1)),
+            )
             # HA suppresses listener updates on consecutive failures. Publish
             # a changed reason while keeping identical failures quiet.
             changed = not self.last_update_success and self.last_source_error != str(err)
@@ -130,6 +183,7 @@ class WebDataCoordinator(DataUpdateCoordinator[ExtractionResult]):
                 self.async_update_listeners()
             raise UpdateFailed(str(err)) from err
 
+        self._limited = 0
         self._last_url = url
         self._failures = 0
         self._set_issue("source_down", False)
@@ -139,9 +193,7 @@ class WebDataCoordinator(DataUpdateCoordinator[ExtractionResult]):
                 raise UpdateFailed(self.last_source_error)
             self._etag = response.etag or self._etag
             self._last_modified = response.last_modified or self._last_modified
-            self.last_successful_update = dt_util.utcnow()
-            self.last_source_error = None
-            return self.data
+            return self._checked(self.data)
 
         if conditional_get:
             self._etag = response.etag
@@ -151,19 +203,34 @@ class WebDataCoordinator(DataUpdateCoordinator[ExtractionResult]):
             self._last_modified = None
 
         entity_configs = self.entity_configs
-        if source_type == SOURCE_JSON:
-            result = await self.hass.async_add_executor_job(
-                extract_json_entities, response.json_data, entity_configs
+        for config in entity_configs:
+            config.number_format = self._formats.get(config.key, config.number_format)
+        is_json = source_type == SOURCE_JSON
+        result = await self.hass.async_add_executor_job(
+            extract_json_entities if is_json else extract_html_entities,
+            response.json_data if is_json else response.text,
+            entity_configs,
+            dt_util.DEFAULT_TIME_ZONE,
+        )
+        # Persist only newly learned punctuation. Never rewrite a concurrent edit.
+        if (
+            result.number_formats
+            and self.entry.data is original
+            and self.hass.config_entries.async_get_entry(self.entry.entry_id) is self.entry
+        ):
+            rows = [
+                {**row, "number_format": result.number_formats[row["key"]]}
+                if row["key"] in result.number_formats
+                else row
+                for row in original[CONF_ENTITIES]
+            ]
+            before = self.entry.modified_at.isoformat()
+            self.hass.config_entries.async_update_entry(
+                self.entry, data={**original, CONF_ENTITIES: rows}
             )
-        else:
-            result = await self.hass.async_add_executor_job(
-                extract_html_entities, response.text, entity_configs
-            )
-
-        self._set_issue("extraction_failed", bool(result.extraction_errors))
-        self.last_successful_update = dt_util.utcnow()
-        self.last_source_error = None
-        return result
+            after = self.entry.modified_at.isoformat()
+            self.format_updates[before] = (after, set(result.number_formats))
+        return self._checked(result)
 
     def value_for(self, key: str) -> Any | None:
         """Return the most recent successfully extracted value for an entity."""

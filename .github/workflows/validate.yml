@@ -37,6 +37,12 @@ jobs:
           done < <(find custom_components/web_data_assistant -name '*.json' -print0)
           python -m json.tool hacs.json >/dev/null
           python -m json.tool frontend/package.json >/dev/null
+          python -m json.tool frontend/units.json >/dev/null
+
+      - name: Set up Node.js for module syntax checks
+        uses: actions/setup-node@v6
+        with:
+          node-version: "24"
 
       - name: Check frontend JavaScript syntax
         run: |
@@ -182,10 +188,11 @@ jobs:
         env:
           WDA_BROWSER: "1"
 
-      - name: Upgrade saved entries and registries from 0.2.0, 0.6.0 and 0.6.1
+      - name: Upgrade from 0.2.0, 0.6.0, 0.6.1 and a cached 0.7.0 panel
         run: python ci/ha_smoke.py
         env:
           WDA_UPGRADE: "1"
+          WDA_BROWSER_CACHE: "1"
 
   hassfest:
     name: Home Assistant hassfest

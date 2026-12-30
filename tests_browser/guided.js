@@ -37,7 +37,7 @@ async function setup(page, overrides = {}) {
           if (Object.hasOwn(window.replies, op)) {
             const answer = window.replies[op];
             if (answer.delayed) return new Promise((resolve) => (window.release = resolve));
-            if (answer.failure) throw new Error(answer.failure);
+            if (answer.failure) throw Object.assign(new Error(answer.failure), { code: answer.code });
             return answer;
           }
           const s = window.saved;

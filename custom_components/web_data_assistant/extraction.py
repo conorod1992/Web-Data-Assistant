@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Iterator
+from datetime import tzinfo
 from math import fsum
 from typing import Any
 
@@ -20,11 +21,35 @@ from .models import (
     WebDataEntityConfig,
 )
 from .selector_candidates import SelectorGenerator
-from .values import attribute_names, convert_value, parse_number
+from .values import (
+    attribute_names,
+    convert_value,
+    number_format,
+    numeric_sample,
+    parse_number,
+    read_number,
+    round_reading,
+)
 
 _TEXT_BREAKS = {
     "br",
+    "header",
+    "main",
+    "footer",
+    "nav",
+    "aside",
+    "figure",
+    "figcaption",
+    "address",
+    "blockquote",
+    "form",
+    "ul",
+    "ol",
+    "table",
     "div",
+    "dl",
+    "dt",
+    "dd",
     "p",
     "li",
     "section",
@@ -45,7 +70,7 @@ _NON_VISIBLE_TEXT_TAGS = {"head", "script", "style", "template", "noscript"}
 
 def _preview(value: Any, limit: int = MAX_PREVIEW_LENGTH) -> str:
     """Return a compact human-readable value preview."""
-    text = str(value).replace("\n", " ").strip()
+    text = "Unknown" if value is None else str(value).replace("\n", " ").strip()
     text = " ".join(text.split())
     return text if len(text) <= limit else f"{text[: limit - 1]}…"
 
@@ -143,26 +168,145 @@ def _normalise_text(value: str) -> str:
     return " ".join(value.split()).strip()
 
 
-def _joined_text(chunks: list[str]) -> str:
-    """Normalise pasted whitespace and decimals separated by presentation markup."""
-    text = _normalise_text("".join(chunks))
-    return re.sub(r"(?<=\d) (?=[.,]\d)|(?<=\d[.,]) (?=\d)", "", text)
+_HIDDEN_STYLE = re.compile(
+    r"(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*hidden)\s*(?:!important\s*)?(?:;|$)", re.I
+)
+
+
+def _concealed(tag: Tag) -> bool:
+    return tag.has_attr("hidden") or bool(_HIDDEN_STYLE.search(tag.get("style", "")))
+
+
+def _hidden(tag: Tag) -> bool:
+    return tag.name in _NON_VISIBLE_TEXT_TAGS or _concealed(tag)
+
+
+def _visible_targets(matches: list[Tag]) -> list[Tag]:
+    """Respect hidden ancestors without excluding explicit selectors like head > title."""
+    visible = []
+    # Soup tags compare by content. Cache by identity so identical siblings
+    # inside different containers cannot inherit each other's visibility.
+    cache: dict[int, bool] = {}
+    for tag in matches:
+        node = tag
+        trail = []
+        while node is not None and id(node) not in cache:
+            trail.append(id(node))
+            if _concealed(node) or node.name == "template":
+                break
+            node = node.parent
+        hidden = node is not None and cache.get(id(node), True)
+        for key in trail:
+            cache[key] = hidden
+        if not hidden:
+            visible.append(tag)
+    return visible
+
+
+class _Boundary:
+    """A structural break between text runs, distinct from formatting whitespace."""
+
+
+_BREAK = _Boundary()
+_LINE = _Boundary()
+# Preserve the kind and direction of structural boundaries. Price fragments
+# may occupy sibling blocks, but must never jump over a row or list.
+_EDGES = {name: (_Boundary(), _Boundary()) for name in ("div", "p", "li", "td", "th")}
+_DEFAULT_EDGES = (_BREAK, _BREAK)
+_ENDS = {end: start for start, end in _EDGES.values()}
+_DIV, _DIV_END = _EDGES["div"]
+_WHOLE_PRICE = re.compile(r"[+−-]?\s*[£€$¥₹]\s*[+−-]?\s*\d+(?:[.,]\d{3})*")
+_FRACTION = re.compile(r"[.,]\d{2}")
+_CONTINUATION = re.compile(r"[.,]\d")
+_LINE_NUMBER = re.compile(r"[+−-]?\d+(?:[.,]\d{3})*")
+
+
+def _inline_text(parts: list[str]) -> str:
+    """Only close a gap before a decimal or grouping mark attached to digits."""
+    joined = []
+    previous = None
+    for part in parts:
+        right = part.lstrip()
+        if right:
+            if previous is not None and _CONTINUATION.match(right):
+                left = joined[previous].rstrip()
+                if left[-1].isdigit():
+                    joined[previous:] = [left]
+                    part = right
+            previous = len(joined)
+        joined.append(part)
+    text = _normalise_text("".join(joined))
+    # A standalone decimal dot with the fractional digits in the next node
+    # (12<span>.</span> followed by a newline and 99) is also unambiguous.
+    if "." in parts and re.fullmatch(r"\d+ ?\. ?\d{2}", text):
+        return text.replace(" ", "")
+    # Never join a sentence or a quantity such as '£4, 8 left'.
+    text = re.sub(
+        r"^((?:(?:Now|From) )?[£€$¥₹] ?\d[\d.,]*) ?([.,]) ?(\d{2})( each| inc VAT)?$",
+        r"\1\2\3\4",
+        text,
+        flags=re.I,
+    )
+    return re.sub(r"^(\d[\d.]*) ?([.,]) ?(\d{2} ?[£€$¥₹])$", r"\1\2\3", text)
+
+
+def _joined_text(chunks: list[str | _Boundary]) -> str:
+    """Process inline runs first. Preserve hard boundaries between unrelated items."""
+    parts = []
+    runs = []
+    boundaries = []
+    for chunk in chunks:
+        if isinstance(chunk, str):
+            parts.append(chunk)
+        else:
+            runs.append(_inline_text(parts))
+            boundaries.append(chunk)
+            parts = []
+    runs.append(_inline_text(parts))
+    # A line break can split a measurement. Across blocks, require a
+    # currency and a fraction alone. Keep unrelated cells and rows apart.
+    for i, boundary in enumerate(boundaries):
+        start = i
+        if boundary is _LINE:
+            if _LINE_NUMBER.fullmatch(runs[i]) and _CONTINUATION.match(runs[i + 1]):
+                runs[i] += runs[i + 1]
+                runs[i + 1] = ""
+                continue
+        elif i and not runs[i] and _ENDS.get(boundaries[i - 1]) is boundary:
+            start = i - 1
+        elif boundary is not _DIV and boundary is not _DIV_END:
+            continue
+        if _WHOLE_PRICE.fullmatch(runs[start]) and _FRACTION.fullmatch(runs[i + 1]):
+            runs[start] += runs[i + 1]
+            runs[i + 1] = ""
+    return " ".join(filter(None, runs))
+
+
+_UNIT_SPACE = re.compile(r"(?<=\d) (?=[°%μµa-z])|(?<=[£€$₹]) (?=\d)")
+
+
+def _search_text(text: str) -> str:
+    """Relax spacing at unit boundaries for lookup only, never for stored values."""
+    return _UNIT_SPACE.sub("", _normalise_text(text).casefold())
 
 
 def _visible_text(tag: Tag) -> str:
     """Keep inline fragments together, adding spaces only at actual boundaries."""
-    chunks: list[str] = []
+    chunks = []
     pending = list(reversed(tag.contents))
     while pending:
         child = pending.pop()
-        if child is None:
-            chunks.append(" ")
+        if isinstance(child, _Boundary):
+            chunks.append(child)
         elif isinstance(child, Tag):
-            if child.name in _NON_VISIBLE_TEXT_TAGS:
+            if _hidden(child):
                 continue
-            if child.name in _TEXT_BREAKS:
-                chunks.append(" ")
-                pending.append(None)
+            if child.name == "br":
+                chunks.append(_LINE)
+            elif child.name in _TEXT_BREAKS:
+                start, end = _EDGES.get(child.name, _DEFAULT_EDGES)
+                chunks.append(start)
+                pending.append(end)
             pending.extend(reversed(child.contents))
         elif type(child) is NavigableString:
             chunks.append(str(child))
@@ -170,40 +314,49 @@ def _visible_text(tag: Tag) -> str:
 
 
 def _smallest_text_matches(soup: BeautifulSoup, search_text: str) -> list[Tag]:
-    """Visit each subtree once, skipping hidden branches and matching ancestors."""
-    needle = _normalise_text(search_text).casefold()
+    """Keep hidden hits separate so they cannot suppress or displace visible ones."""
+    needle = _search_text(search_text)
     matches: list[Tag] = []
+    hidden_matches: list[Tag] = []
     # Each frame contains visible text chunks and a flag for a matched child.
-    stack = [(soup, iter(soup.children), [], False)]
+    stack = [(soup, iter(soup.children), [], False, False)]
     while stack and len(matches) < MAX_HTML_MATCHES:
-        tag, children, chunks, matched = stack[-1]
+        tag, children, chunks, matched, hidden = stack[-1]
         child = next(children, None)
         if isinstance(child, Tag):
             if child.name not in _NON_VISIBLE_TEXT_TAGS:
-                stack.append((child, iter(child.children), [], False))
+                stack.append((child, iter(child.children), [], False, hidden or _concealed(child)))
         elif child is None:
             stack.pop()
             if not stack:
                 break
             if not matched and chunks:
-                spaced = _normalise_text(" ".join(chunks)).casefold()
+                spaced = _search_text(" ".join(c for c in chunks if isinstance(c, str)))
                 if needle in spaced or (
-                    len(chunks) > 1 and needle in _joined_text(chunks).casefold()
+                    (len(chunks) > 1 or ((" " in spaced) and ("," in spaced or "." in spaced)))
+                    and needle in _search_text(_joined_text(chunks))
                 ):
-                    matches.append(tag)
+                    if not hidden:
+                        matches.append(tag)
+                    elif len(hidden_matches) < MAX_HTML_MATCHES:
+                        hidden_matches.append(tag)
                     matched = True
-            parent, siblings, parts, already_matched = stack[-1]
+            if _concealed(tag):
+                continue
+            parent, siblings, parts, already_matched, parent_hidden = stack[-1]
             if matched:
-                stack[-1] = parent, siblings, [], True
+                stack[-1] = parent, siblings, [], True, parent_hidden
             elif not already_matched:
-                if tag.name in _TEXT_BREAKS:
-                    parts.append(" ")
-                parts.extend(chunks)
-                if tag.name in _TEXT_BREAKS:
-                    parts.append(" ")
+                if tag.name == "br":
+                    parts.append(_LINE)
+                elif tag.name in _TEXT_BREAKS:
+                    start, end = _EDGES.get(tag.name, _DEFAULT_EDGES)
+                    parts.extend([start, *chunks, end])
+                else:
+                    parts.extend(chunks)
         elif type(child) is NavigableString and not matched and tag is not soup:
             chunks.append(str(child))
-    return matches
+    return (matches + hidden_matches)[:MAX_HTML_MATCHES]
 
 
 def _context_for_tag(tag: Tag) -> str:
@@ -215,11 +368,11 @@ def _context_for_tag(tag: Tag) -> str:
             break
         if len(parent.contents) > 100:
             break
-        text = _normalise_text(parent.get_text(" ", strip=True))
-        if text and text != _normalise_text(tag.get_text(" ", strip=True)):
+        text = _visible_text(parent)
+        if text and text != _visible_text(tag):
             return _preview(text)
         current = parent
-    return _preview(tag.get_text(" ", strip=True))
+    return _preview(_visible_text(tag))
 
 
 def find_html_text_matches(html: str, search_text: str) -> list[HtmlMatch]:
@@ -239,6 +392,7 @@ def find_html_text_matches(html: str, search_text: str) -> list[HtmlMatch]:
                 index=recommended.index,
                 text=_preview(_visible_text(tag)),
                 context=_context_for_tag(tag),
+                hidden=not _visible_targets([tag]),
                 tag=tag.name,
                 candidates=[candidate.as_dict() for candidate in candidates],
             )
@@ -282,6 +436,7 @@ def _html_tag_value(selected: Tag, attribute: str | None = None) -> str:
         if isinstance(value, list):
             return " ".join(str(item) for item in value)
         return str(value)
+    # An explicit target can itself be hidden. Its hidden children stay excluded.
     return _visible_text(selected)
 
 
@@ -327,8 +482,16 @@ def extract_html_value(
     return extract_html_value_from_soup(soup, selector, index, attribute)
 
 
-def _reduce(items: list[Any], entity: WebDataEntityConfig) -> Any:
-    """Apply the same list operations to JSON arrays or matching HTML elements."""
+_CALCULATIONS = {
+    "min": min,
+    "max": max,
+    "sum": fsum,
+    "average": lambda numbers: fsum(numbers) / len(numbers),
+}
+
+
+def _select(items: list[Any], entity: WebDataEntityConfig) -> Any:
+    """Resolve the selected item or operands separately from type conversion."""
     if entity.filter_path is not None:
         filtered = []
         for item in items:
@@ -352,31 +515,60 @@ def _reduce(items: list[Any], entity: WebDataEntityConfig) -> Any:
     path = entity.item_path or ""
     if op in ("first", "last", "unique"):
         return resolve_json_pointer(items[-1 if op == "last" else 0], path)
-    numbers = [
-        parse_number(resolve_json_pointer(item, path), entity.unit, entity.number_format)
-        for item in items
-    ]
-    if op == "min":
-        return min(numbers)
-    if op == "max":
-        return max(numbers)
-    if op == "sum":
-        return fsum(numbers)
-    if op == "average":
-        return fsum(numbers) / len(numbers)
-    raise ValueError("Unknown list operation.")
+    if op not in _CALCULATIONS:
+        raise ValueError("Unknown list operation.")
+    return [resolve_json_pointer(item, path) for item in items]
+
+
+def _calculate(items: list[Any], entity: WebDataEntityConfig) -> tuple[Any, str]:
+    """Use a consistent format and never turn incomplete data into a partial total."""
+    if None in items:
+        return None, "auto"
+    items = [numeric_sample(item, entity) for item in items]
+    fmt = entity.number_format
+    if fmt == "auto":
+        hints = {number_format(item, entity.unit) for item in items} - {"auto"}
+        if len(hints) == 1:
+            fmt = hints.pop()
+    numbers = [read_number(item, entity, fmt) for item in items]
+    return _CALCULATIONS[entity.operation](numbers), fmt
 
 
 def _json_value(data: Any, entity: WebDataEntityConfig, path: str) -> Any:
     value = resolve_json_pointer(data, path)
-    if entity.operation:
+    if entity.operation and value is not None:
         if not isinstance(value, list):
             raise ValueError("The selected JSON value must be an array.")
-        value = _reduce(value, entity)
-    return convert_value(value, entity)
+        value = _select(value, entity)
+    return value
 
 
-def extract_json_entities(data: Any, entities: list[WebDataEntityConfig]) -> ExtractionResult:
+def _store(
+    result: ExtractionResult, entity: WebDataEntityConfig, raw: Any, zone: tzinfo | None
+) -> None:
+    """Keep extraction errors separate from conversion failures in the editor."""
+    fmt = None
+    try:
+        if raw is not None and entity.operation in _CALCULATIONS:
+            raw, fmt = _calculate(raw, entity)
+            value = None if raw is None else parse_number(raw)
+        else:
+            value = convert_value(raw, entity, zone)
+        value = round_reading(value, entity.decimals)
+    except ValueError as err:
+        result.extraction_errors[entity.key] = str(err)
+        result.error_codes[entity.key] = "number" if entity.unit else entity.value_type
+        return
+    result.values[entity.key] = value
+    if entity.number_format == "auto" and type(value) in (float, int):
+        fmt = fmt or number_format(numeric_sample(raw, entity), entity.unit)
+        if fmt != "auto":
+            result.number_formats[entity.key] = fmt
+
+
+def extract_json_entities(
+    data: Any, entities: list[WebDataEntityConfig], zone: tzinfo | None = None
+) -> ExtractionResult:
     """Isolate required state failures and omit absent optional attributes."""
     result = ExtractionResult()
     for entity in entities:
@@ -392,10 +584,11 @@ def extract_json_entities(data: Any, entities: list[WebDataEntityConfig]) -> Ext
                 except KeyError:
                     if name not in entity.optional_attributes:
                         raise
-            if attributes:
+            _store(result, entity, value, zone)
+            if attributes and entity.key in result.values:
                 result.attributes[entity.key] = attributes
-            result.values[entity.key] = value
         except (KeyError, TypeError, ValueError, OverflowError, RecursionError) as err:
+            result.error_codes[entity.key] = "missing_reading"
             result.extraction_errors[entity.key] = (
                 str(err.args[0]) if isinstance(err, KeyError) else str(err)
             )
@@ -408,12 +601,21 @@ def _page_value(soup: BeautifulSoup, entity: WebDataEntityConfig) -> Any:
     if entity.operation and entity.embedded_path is None:
         validate_html_selector(entity.selector)
         matches = soup.select(entity.selector)
+        if matches and not entity.attribute and not entity.include_hidden:
+            matches = _visible_targets(matches)
+            if not matches:
+                raise ValueError(
+                    "All matches are hidden. Check the page or enable Include hidden matches."
+                )
         if entity.operation == "count":
             return len(matches)
         if entity.operation in ("first", "last") and matches:
             matches = [matches[-1 if entity.operation == "last" else 0]]
-        values = [_html_tag_value(tag, entity.attribute) for tag in matches]
-        return convert_value(_reduce(values, entity), entity)
+        values = [
+            _html_tag_value(tag, entity.attribute) if entity.attribute else _visible_text(tag)
+            for tag in matches
+        ]
+        return _select(values, entity)
 
     selected, _ = _selected_html_tag(
         soup, entity.selector, entity.index, entity.expected_match_count
@@ -424,20 +626,22 @@ def _page_value(soup: BeautifulSoup, entity: WebDataEntityConfig) -> Any:
         except (ValueError, RecursionError) as err:
             raise ValueError("This element does not contain valid JSON.") from err
         return _json_value(data, entity, entity.embedded_path)
-    return convert_value(_html_tag_value(selected, entity.attribute), entity)
+    return _html_tag_value(selected, entity.attribute)
 
 
 def extract_html_entities(
     html: str,
     entities: list[WebDataEntityConfig],
+    zone: tzinfo | None = None,
 ) -> ExtractionResult:
     """Parse HTML once and extract all configured values from the document."""
     soup = BeautifulSoup(html, "html.parser")
     result = ExtractionResult()
     for entity in entities:
         try:
-            result.values[entity.key] = _page_value(soup, entity)
+            _store(result, entity, _page_value(soup, entity), zone)
         except (KeyError, TypeError, ValueError, OverflowError, RecursionError) as err:
+            result.error_codes[entity.key] = "missing_reading"
             result.extraction_errors[entity.key] = (
                 str(err.args[0]) if isinstance(err, KeyError) else str(err)
             )

@@ -54,6 +54,9 @@ test("follow multiple readings by name, change selection and remove without typi
   await button(root, "Back").click();
   await expect(box).toBeChecked();
   await button(root, "Continue").click();
+  const formats = field(root, "How does the website display larger numbers?");
+  await expect(button(root, "Check readings")).toBeDisabled();
+  for (const picker of (await formats.all()).reverse()) await picker.selectOption("decimal_dot");
   await button(root, "Check readings").click();
   await button(root, "Create sensors").click();
   await expect(root.locator(".completion")).toBeVisible();
@@ -116,6 +119,9 @@ test("root list, escaped names and another identifier can be selected without a 
     .getByRole("checkbox", { name: /Temp\/day/ })
     .check();
   await button(root, "Continue").click();
+  const formats = field(root, "How does the website display larger numbers?");
+  await expect(button(root, "Check readings")).toBeDisabled();
+  for (const picker of (await formats.all()).reverse()) await picker.selectOption("decimal_dot");
   await button(root, "Check readings").click();
   await button(root, "Create sensors").click();
   await expect(root.locator(".completion")).toBeVisible();

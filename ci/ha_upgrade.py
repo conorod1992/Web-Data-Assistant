@@ -2,8 +2,10 @@
 
 import io
 import json
+import os
 import shutil
 import subprocess
+import time
 import zipfile
 from pathlib import Path
 
@@ -12,6 +14,7 @@ RELEASES = {
     "0.2.0": "42d2d1697ad3018e013cb1487720c2f215f0c75d",
     "0.6.1": "627d82d093cf1a65320c892c4b6cefc9b5f3a005",
     "0.6.0": "bb352df2c4f9b5a51a27623e64ee82d6c7d9583a",
+    "0.7.0": "aec69b4e116b8170635cfc93493bece1c4d17511",
 }
 
 
@@ -26,6 +29,11 @@ def upgrades(root, components, run):
             bundle.extractall(folder)
         installed = folder / "custom_components"
         assert json.loads((installed / DOMAIN / "manifest.json").read_text())["version"] == version
+        if version == "0.7.0":
+            # Reproduce heuristic freshness on a long-installed, unversioned bundle.
+            then = time.time() - 60 * 86400
+            for path in (installed / DOMAIN / "frontend").glob("*.js"):
+                os.utime(path, (then, then))
         run(folder, "previous")
         # Replace the integration directory as HACS does, with no files left over.
         installed.rename(folder / "previous")
@@ -71,7 +79,44 @@ async def verify_upgrade(hass, url, initial):
                     "source_name": f"Stored {kind}",
                     "source_type": kind,
                     "url": url.rsplit("/", 1)[0] + path,
-                    "entities": [entity],
+                    "entities": [entity]
+                    + (
+                        [
+                            {
+                                "key": "price",
+                                "name": "Price",
+                                "selector": "#cost",
+                                "index": 0,
+                                "value_type": "number",
+                                "unit": "GBP",
+                                "number_format": "decimal_dot",
+                            },
+                            {
+                                "key": "degrees",
+                                "name": "Split temperature",
+                                "selector": "#degrees",
+                                "value_type": "number",
+                                "unit": "°C",
+                                "number_format": "decimal_dot",
+                            },
+                            {
+                                "key": "hidden_count",
+                                "name": "Offers",
+                                "selector": "aside b",
+                                "operation": "count",
+                                "value_type": "number",
+                            },
+                            {
+                                "key": "mixed_sum",
+                                "name": "Total",
+                                "selector": "b.offer",
+                                "operation": "sum",
+                                "value_type": "number",
+                            },
+                        ]
+                        if kind == "scrape" and Path(hass.config.config_dir).name == "0.7.0"
+                        else []
+                    ),
                     "scan_interval": 5,
                     "failure_mode": "unavailable",
                 },
@@ -107,11 +152,22 @@ async def verify_upgrade(hass, url, initial):
         assert state.state == ("8" if kind == "json" else "In stock"), state
         if kind == "json":
             assert state.attributes["city"] == "Dublin"
+        extras = set()
+        if kind == "scrape" and Path(hass.config.config_dir).name == "0.7.0":
+            price_key = f"{entry.entry_id}_price"
+            price = registry.async_get_entity_id("sensor", DOMAIN, price_key)
+            assert hass.states.get(price).state == "12.99"
+            extras.add(price_key)
+            for name, value in (("hidden_count", "2"), ("mixed_sum", "15"), ("degrees", "14.6")):
+                uid = f"{entry.entry_id}_{name}"
+                eid = registry.async_get_entity_id("sensor", DOMAIN, uid)
+                assert hass.states.get(eid).state == value
+                extras.add(uid)
         if not initial:
             assert entry.runtime_data.update_interval.total_seconds() == 19 * 60
             assert {
                 row.unique_id for row in er.async_entries_for_config_entry(registry, entry.entry_id)
-            } == {unique_id, f"{entry.entry_id}:source_status"}
+            } == {unique_id, f"{entry.entry_id}:source_status", *extras}
         saved[entry.entry_id] = [
             entry.title,
             dict(entry.data),
@@ -124,4 +180,9 @@ async def verify_upgrade(hass, url, initial):
     if initial:
         snapshot.write_text(json.dumps(saved))
     else:
-        assert json.loads(snapshot.read_text()) == saved
+        expected = json.loads(snapshot.read_text())
+        for record in expected.values():
+            for row in record[1]["entities"]:
+                if row["key"] in ("hidden_count", "mixed_sum"):
+                    row["include_hidden"] = True
+        assert expected == saved

@@ -22,7 +22,7 @@ from .const import (
     CONF_MAX_STALE_MINUTES,
     DEFAULT_LONG_TEXT_POLICY,
     DOMAIN,
-    FAILURE_KEEP_LAST,
+    FAILURE_KEEP_READING,
     FAILURE_UNAVAILABLE,
     LONG_TEXT_TRUNCATE,
     LONG_TEXT_UNAVAILABLE,
@@ -102,7 +102,9 @@ class WebDataEntity(CoordinatorEntity[WebDataCoordinator]):
     def _effective_last_successful_update(self) -> datetime | None:
         """Return the timestamp associated with the retained value."""
         if self._live_value_available():
-            return self.coordinator.last_successful_update
+            return self.coordinator.retained_since.get(
+                self._config.key, self.coordinator.last_successful_update
+            )
         return self._restored_last_successful_update
 
     def _failure_mode(self) -> str:
@@ -129,7 +131,7 @@ class WebDataEntity(CoordinatorEntity[WebDataCoordinator]):
 
     def _coerced_value(self) -> Any:
         """Extraction already validated the native type."""
-        if self._config.value_type == VALUE_JSON:
+        if self._config.value_type == VALUE_JSON and self._effective_raw_value() is not None:
             return "Loaded"
         return self._effective_raw_value()
 
@@ -164,9 +166,9 @@ class WebDataEntity(CoordinatorEntity[WebDataCoordinator]):
         """Schedule a state write at the exact retained-value stale deadline."""
         self._cancel_stale_expiry()
 
-        if self.coordinator.last_update_success:
+        if self._fresh():
             return
-        if self._failure_mode() != FAILURE_KEEP_LAST:
+        if self._failure_mode() == FAILURE_UNAVAILABLE:
             return
         if not self._live_value_available() and not self._has_restored_value:
             return
@@ -194,6 +196,9 @@ class WebDataEntity(CoordinatorEntity[WebDataCoordinator]):
     @callback
     def _handle_coordinator_update(self) -> None:
         """Reschedule stale handling whenever the source refreshes."""
+        if self._live_value_available():
+            self._has_restored_value = False
+            self._restored_attributes = {}
         self._schedule_stale_expiry()
         super()._handle_coordinator_update()
 
@@ -203,7 +208,7 @@ class WebDataEntity(CoordinatorEntity[WebDataCoordinator]):
         await super().async_added_to_hass()
         self.async_on_remove(self._cancel_stale_expiry)
 
-        if self._failure_mode() != FAILURE_KEEP_LAST or self._live_value_available():
+        if self._failure_mode() == FAILURE_UNAVAILABLE or self._live_value_available():
             self._schedule_stale_expiry()
             return
 
@@ -244,18 +249,26 @@ class WebDataEntity(CoordinatorEntity[WebDataCoordinator]):
                 self._restored_last_successful_update = parsed
         self._schedule_stale_expiry()
 
+    def _fresh(self) -> bool:
+        return self.coordinator.last_update_success and not self.coordinator.extraction_error_for(
+            self._config.key
+        )
+
     @property
     def available(self) -> bool:
         """Apply extraction, long-text and source-failure behaviour."""
-        if self.coordinator.extraction_error_for(self._config.key):
+        if (
+            self.coordinator.extraction_error_for(self._config.key)
+            and self._failure_mode() != FAILURE_KEEP_READING
+        ):
             return False
         if self._is_overlong_text() and self._long_text_policy() == LONG_TEXT_UNAVAILABLE:
             return False
 
-        if self.coordinator.last_update_success:
+        if self._fresh():
             return self._live_value_available()
 
-        if self._failure_mode() != FAILURE_KEEP_LAST:
+        if self._failure_mode() == FAILURE_UNAVAILABLE:
             return False
         if not self._live_value_available() and not self._has_restored_value:
             return False
@@ -285,10 +298,14 @@ class WebDataEntity(CoordinatorEntity[WebDataCoordinator]):
             attributes["state_truncated"] = self._long_text_policy() == LONG_TEXT_TRUNCATE
 
         last_successful_update = self._effective_last_successful_update()
-        if last_successful_update is not None and not self.coordinator.last_update_success:
+        if last_successful_update is not None and not self._fresh():
             attributes["last_successful_update"] = last_successful_update.isoformat()
         if self.coordinator.last_source_error:
             attributes["source_error"] = self.coordinator.last_source_error
         if extraction_error := self.coordinator.extraction_error_for(self._config.key):
-            attributes["extraction_error"] = extraction_error
+            attributes["extraction_error"] = (
+                "Showing an earlier reading. Check Web Data Assistant."
+                if self._failure_mode() == FAILURE_KEEP_READING
+                else extraction_error
+            )
         return attributes

@@ -35,7 +35,7 @@
       },
       "json_values": {
         "title": "Choose your readings",
-        "description": "We found {count} readings. Select one or more to create sensors. {limit_note}",
+        "description": "We found {count} readings. Choose up to 100 readings for this source. {limit_note}",
         "data": {
           "selected_values": "Values to create"
         }
@@ -66,14 +66,14 @@
       },
       "behaviour": {
         "title": "Updates and connection problems",
-        "description": "Choose how often this source updates and what its sensors should do if the website or API temporarily cannot be reached.",
+        "description": "Choose how often to check for changes and what happens if the website is offline or a reading fails.",
         "data": {
           "scan_interval": "Update interval (minutes)",
-          "failure_mode": "If the source cannot be reached",
+          "failure_mode": "When an update fails",
           "max_stale_minutes": "Maximum age of retained value (minutes)"
         },
         "data_description": {
-          "max_stale_minutes": "Optional. When keeping the last value, mark it unavailable once the last successful update is older than this. Leave empty to keep it indefinitely."
+          "max_stale_minutes": "Optional. Each reading expires this many minutes after its own last good update. Leave empty to keep it indefinitely."
         }
       },
       "scrape_value": {
@@ -82,10 +82,12 @@
         "data": {
           "sensor_name": "Sensor name",
           "unit": "Unit (optional)",
+          "number_format": "Number format",
           "add_another": "Add another value from this page"
         },
         "data_description": {
           "unit": "For example, °C for temperature or GBP for a price. Leave blank for text.",
+          "number_format": "Choose how this site writes numbers, even if today’s reading has no separators. Automatic stops on ambiguous values.",
           "add_another": "Track another reading from this page. The sensors will share one website check."
         }
       },
@@ -107,13 +109,18 @@
       }
     },
     "error": {
+      "redirect_auth": "The destination refused access after a redirect. Private request details were withheld. Verify the destination with the provider and enter the final address directly.",
+      "unsafe_redirect": "The website redirected the request. Check the final address with the provider before entering your sign-in details.",
+      "rate_limited": "The service has received too many requests. Wait before trying again.",
       "cannot_connect": "The source could not be reached or returned an error.",
       "invalid_url": "Enter a valid HTTP or HTTPS URL.",
       "invalid_headers": "Headers must be a valid JSON object.",
       "no_json_values": "We couldn’t find individual readings in this data. Check the link or use the full editor in the sidebar.",
+      "too_many_readings": "Choose up to 100 readings. You can add another source for the rest.",
       "select_value": "Select at least one value.",
       "text_not_found": "Copy the value again or try a shorter phrase. Some sites load readings later. The sidebar can also look for hidden data.",
       "duplicate_value": "That page element has already been added as a sensor.",
+      "choose_format": "Choose the number format used on the website, even if the current value is a whole number.",
       "invalid_number": "The selected value does not match that unit or number format.",
       "unauthorized": "The service rejected your access key (401). Check your key or sign-in details in connection settings.",
       "forbidden": "The website denied access (403). Check your permissions. It may block Home Assistant.",
@@ -127,7 +134,7 @@
         "description": "Adjust how often this source refreshes and how temporary source failures are handled.",
         "data": {
           "scan_interval": "Update interval (minutes)",
-          "failure_mode": "If the source cannot be reached",
+          "failure_mode": "When an update fails",
           "max_stale_minutes": "Maximum age of retained value (minutes)"
         },
         "data_description": {
@@ -143,10 +150,18 @@
         "json": "In a data link from a service"
       }
     },
+    "number_format": {
+      "options": {
+        "auto": "Automatic",
+        "decimal_dot": "Decimal point · 1,234.56",
+        "decimal_comma": "Decimal comma · 1.234,56"
+      }
+    },
     "failure_mode": {
       "options": {
         "unavailable": "Mark sensors unavailable",
-        "keep_last": "Keep the last known value"
+        "keep_last": "Keep the last reading if the website is offline",
+        "keep_last_reading": "Keep the last reading if the website or reading fails"
       }
     }
   },
@@ -157,7 +172,7 @@
     },
     "extraction_failed": {
       "title": "Check the readings from {source}",
-      "description": "The website or service may have changed. Open [Web Data Assistant](/web-data-assistant) and choose Fix reading or Edit to find the value again."
+      "description": "A reading failed two checks in a row. The website or service may have changed. Open [Web Data Assistant](/web-data-assistant) and choose Fix reading or Edit to find the value again."
     }
   },
   "entity": {

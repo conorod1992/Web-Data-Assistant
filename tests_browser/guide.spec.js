@@ -108,7 +108,7 @@ test("a data link creates separate sensors, with names and units preserved when 
   await field(root, "Update interval (minutes)").fill("0");
   await expect(button(root, "Create sensors")).toBeDisabled();
   await field(root, "Update interval (minutes)").fill("10");
-  await field(root, "If the source cannot be reached").selectOption("keep_last");
+  await field(root, "When an update fails").selectOption("keep_last");
   await expect(root.locator(".guide")).toContainText("Keep the last reading while offline");
   await field(root, "Maximum age of retained value (minutes)").fill("90");
   await expect(root.locator(".guide")).toContainText("90 min");

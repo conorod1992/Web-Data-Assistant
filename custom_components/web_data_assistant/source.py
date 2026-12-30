@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from dataclasses import replace
 from typing import Any
 
 import voluptuous as vol
@@ -13,6 +14,7 @@ from homeassistant.components.sensor.const import (
     DEVICE_CLASS_UNITS,
 )
 from homeassistant.core import HomeAssistant
+from homeassistant.util import dt as dt_util
 
 from .client import WebDataClient, request_headers_for
 from .const import (
@@ -38,16 +40,20 @@ from .const import (
     CONF_URL,
     CONF_VALUE_TYPE,
     CONF_VERIFY_SSL,
+    DATE_FORMATS,
     DEFAULT_FAILURE_MODE,
     DEFAULT_LONG_TEXT_POLICY,
     DEFAULT_SCAN_INTERVAL_MINUTES,
     DEFAULT_VERIFY_SSL,
-    FAILURE_KEEP_LAST,
+    DOMAIN,
+    FAILURE_MODES,
     FAILURE_UNAVAILABLE,
     LIST_OPERATIONS,
     LONG_TEXT_ATTRIBUTE_ONLY,
     LONG_TEXT_TRUNCATE,
     LONG_TEXT_UNAVAILABLE,
+    MAX_READING_LENGTH,
+    MAX_READINGS,
     MAX_RESPONSE_BYTES,
     METHOD_GET,
     METHOD_POST,
@@ -55,6 +61,7 @@ from .const import (
     NUMERIC_OPERATIONS,
     SOURCE_JSON,
     SOURCE_SCRAPE,
+    TIME_FORMATS,
     VALUE_BINARY,
     VALUE_BOOLEAN,
     VALUE_DATE,
@@ -70,6 +77,16 @@ from .extraction import (
 )
 from .models import ExtractionResult, WebDataEntityConfig
 from .urls import display_origin
+from .values import switch_words
+
+
+class ReadingSettingsError(ValueError):
+    """A settings problem with an actionable category for the panel."""
+
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+
 
 _LONG_TEXT_POLICIES = [
     LONG_TEXT_TRUNCATE,
@@ -103,10 +120,12 @@ COMMON_FIELDS: dict[Any, Any] = {
     vol.Optional(CONF_VERIFY_SSL, default=DEFAULT_VERIFY_SSL): bool,
 }
 
+_WORDS = vol.All([vol.All(str, non_empty_text, vol.Length(max=150))], vol.Length(max=50))
+
 ENTITY_SCHEMA = vol.Schema(
     {
-        vol.Required("key"): vol.All(str, non_empty_text, vol.Length(max=150)),
-        vol.Required("name"): vol.All(str, non_empty_text, vol.Length(max=150)),
+        vol.Required("key"): vol.All(str, non_empty_text, vol.Length(max=MAX_READING_LENGTH)),
+        vol.Required("name"): vol.All(str, non_empty_text, vol.Length(max=MAX_READING_LENGTH)),
         vol.Required(CONF_VALUE_TYPE, default=VALUE_TEXT): vol.In(
             [
                 VALUE_TEXT,
@@ -118,8 +137,19 @@ ENTITY_SCHEMA = vol.Schema(
                 VALUE_TIMESTAMP,
             ]
         ),
+        vol.Optional("number_index"): vol.All(int, vol.Range(min=0, max=99)),
+        vol.Optional("pence"): bool,
+        vol.Optional("decimals"): vol.All(int, vol.Range(min=0, max=12)),
+        vol.Optional("custom_words_only"): bool,
+        vol.Optional("word_match"): vol.In(("exact", "prefix", "literal_prefix", "contains")),
+        vol.Optional("repeated_hour"): vol.In(("first", "second", "reject")),
         vol.Optional("number_format"): vol.In(NUMBER_FORMATS),
+        vol.Optional("on_words"): _WORDS,
+        vol.Optional("off_words"): _WORDS,
+        vol.Optional("date_format"): vol.In(DATE_FORMATS),
+        vol.Optional("time_format"): vol.In(TIME_FORMATS),
         vol.Optional("optional_attributes"): vol.All([str], vol.Length(max=250)),
+        vol.Optional("include_hidden"): bool,
         vol.Optional("operation"): vol.In(LIST_OPERATIONS),
         vol.Optional("filter_path"): vol.All(str, vol.Length(max=2000)),
         vol.Optional("filter_value"): vol.All(str, vol.Length(max=500)),
@@ -148,13 +178,11 @@ ENTITY_SCHEMA = vol.Schema(
 SOURCE_FIELDS = {
     vol.Required(CONF_SOURCE_NAME): vol.All(str, non_empty_text, vol.Length(max=100)),
     vol.Required(CONF_SOURCE_TYPE): vol.In([SOURCE_JSON, SOURCE_SCRAPE]),
-    vol.Required(CONF_ENTITIES): vol.All([ENTITY_SCHEMA], vol.Length(min=1, max=100)),
+    vol.Required(CONF_ENTITIES): vol.All([ENTITY_SCHEMA], vol.Length(min=1, max=MAX_READINGS)),
     vol.Optional(CONF_SCAN_INTERVAL, default=DEFAULT_SCAN_INTERVAL_MINUTES): vol.All(
         vol.Coerce(int), vol.Range(min=1, max=1440)
     ),
-    vol.Optional(CONF_FAILURE_MODE, default=DEFAULT_FAILURE_MODE): vol.In(
-        [FAILURE_UNAVAILABLE, FAILURE_KEEP_LAST]
-    ),
+    vol.Optional(CONF_FAILURE_MODE, default=DEFAULT_FAILURE_MODE): vol.In(FAILURE_MODES),
     vol.Optional(CONF_MAX_STALE_MINUTES): vol.All(vol.Coerce(int), vol.Range(min=1, max=525600)),
     vol.Optional(CONF_LONG_TEXT_POLICY, default=DEFAULT_LONG_TEXT_POLICY): vol.In(
         _LONG_TEXT_POLICIES
@@ -181,7 +209,7 @@ def source_data(msg: dict[str, Any]) -> dict[str, Any]:
         data["body_format"] = msg["body_format"]
     if payload := msg.get(CONF_PAYLOAD):
         data[CONF_PAYLOAD] = payload
-    if msg.get(CONF_FAILURE_MODE, DEFAULT_FAILURE_MODE) == FAILURE_KEEP_LAST and (
+    if msg.get(CONF_FAILURE_MODE, DEFAULT_FAILURE_MODE) != FAILURE_UNAVAILABLE and (
         stale := msg.get(CONF_MAX_STALE_MINUTES)
     ):
         data[CONF_MAX_STALE_MINUTES] = stale
@@ -193,18 +221,21 @@ def fetch_kwargs(msg: dict[str, Any]) -> dict[str, Any]:
     return {
         "body_format": msg.get("body_format", "auto"),
         "method": msg.get(CONF_METHOD, METHOD_GET),
-        "headers": msg.get(CONF_HEADERS),
+        "headers": msg.get(CONF_HEADERS) or None,
         "payload": msg.get(CONF_PAYLOAD),
         "verify_ssl": msg.get(CONF_VERIFY_SSL, DEFAULT_VERIFY_SSL),
     }
 
 
-def _validate_entity_definitions(source_type: str, entities: list[dict[str, Any]]) -> None:
+def _validate_entity_definitions(
+    source_type: str, entities: list[dict[str, Any]], previous: list[dict[str, Any]]
+) -> None:
     """Validate relationships that cannot be expressed per entity in the schema."""
     keys = [str(entity["key"]) for entity in entities]
     if len(set(keys)) != len(keys):
         raise ValueError("Each sensor in a source must have a unique key")
 
+    stored = {e.key: e for e in map(WebDataEntityConfig.from_dict, previous)}
     for entity in entities:
         if source_type == SOURCE_JSON:
             if "embedded_path" in entity or CONF_ATTRIBUTE in entity:
@@ -232,13 +263,56 @@ def _validate_entity_definitions(source_type: str, entities: list[dict[str, Any]
                 raise ValueError("Web page sensors cannot contain JSON attributes")
             if entity.get(CONF_VALUE_TYPE) == VALUE_JSON:
                 raise ValueError("Web page sensors cannot use the full JSON value type")
-        _validate_settings(source_type, WebDataEntityConfig.from_dict(entity))
+        config = WebDataEntityConfig.from_dict(entity)
+        try:
+            _validate_settings(source_type, config)
+        except ValueError as err:
+            code = getattr(err, "code", "settings")
+            # An old unitless reading can be re-pointed. Keep validation strict
+            # for new readings and for changes to its type, unit or metadata.
+            old = stored.get(config.key)
+            if (
+                code == "invalid_unit"
+                and not config.unit
+                and old
+                and replace(
+                    old,
+                    path=config.path,
+                    selector=config.selector,
+                    index=config.index,
+                    expected_match_count=config.expected_match_count,
+                )
+                == config
+            ):
+                continue
+            raise ReadingSettingsError(code, f"{config.name}: {err}") from err
 
 
 def _validate_settings(source_type: str, config: WebDataEntityConfig) -> None:
     """Apply structural checks even when the user explicitly saves offline."""
     if config.index < 0:
         raise ValueError("Choose a non-negative match index.")
+    if config.pence and config.unit not in ("GBP", "GBP/kWh"):
+        raise ValueError("Choose GBP or GBP/kWh to convert pence.")
+    if (
+        config.number_index is not None or config.decimals is not None
+    ) and config.value_type != VALUE_NUMBER:
+        raise ValueError("Choose Number for extraction or rounding.")
+    if (
+        config.custom_words_only
+        or config.on_words
+        or config.off_words
+        or config.word_match != "exact"
+    ):
+        if config.value_type not in (VALUE_BOOLEAN, VALUE_BINARY):
+            raise ValueError("Custom words require an on/off reading.")
+        switch_words(config)
+    if config.date_format != "iso" and config.value_type != VALUE_DATE:
+        raise ValueError("Choose Date before choosing the date order.")
+    if (
+        config.time_format != "auto" or config.repeated_hour != "first"
+    ) and config.value_type != VALUE_TIMESTAMP:
+        raise ValueError("Choose Date and time before choosing the timestamp format.")
     for path in (
         config.path,
         config.item_path,
@@ -265,6 +339,8 @@ def _validate_settings(source_type: str, config: WebDataEntityConfig) -> None:
     if config.filter_path is not None or config.item_path is not None:
         if is_page_list or not config.operation:
             raise ValueError("Item paths and filters require a JSON list operation.")
+    if config.operation == "count" and (config.number_index is not None or config.pence):
+        raise ValueError("Counting items cannot extract a number from text or convert pence.")
     if config.operation == "count" and config.item_path:
         raise ValueError("Counting items does not use a result path.")
     if (
@@ -296,9 +372,10 @@ def _validate_settings(source_type: str, config: WebDataEntityConfig) -> None:
             raise ValueError("Choose a valid numeric device class.")
         units = DEVICE_CLASS_UNITS.get(config.device_class)
         if units is not None and config.unit not in units:
-            raise ValueError(
+            raise ReadingSettingsError(
+                "invalid_unit",
                 f"Choose a valid unit for {config.device_class}: "
-                + ", ".join(sorted(str(u) for u in units if u))
+                + ", ".join(sorted(str(u) for u in units if u)),
             )
         if (
             config.state_class
@@ -315,8 +392,17 @@ async def check_config(hass: HomeAssistant, msg: dict[str, Any]) -> None:
         msg.get(CONF_PAYLOAD),
         msg.get("body_format", "auto"),
     )
+    previous = []
+    if "entry_id" in msg:
+        entry = hass.config_entries.async_get_entry(msg["entry_id"])
+        if (
+            entry
+            and entry.domain == DOMAIN
+            and entry.data[CONF_SOURCE_TYPE] == msg[CONF_SOURCE_TYPE]
+        ):
+            previous = entry.data[CONF_ENTITIES]
     await hass.async_add_executor_job(
-        _validate_entity_definitions, msg[CONF_SOURCE_TYPE], msg[CONF_ENTITIES]
+        _validate_entity_definitions, msg[CONF_SOURCE_TYPE], msg[CONF_ENTITIES], previous
     )
 
 
@@ -331,6 +417,7 @@ async def sample_source(hass: HomeAssistant, msg: dict[str, Any]) -> ExtractionR
         extract_json_entities if is_json else extract_html_entities,
         response.json_data if is_json else response.text,
         configs,
+        dt_util.DEFAULT_TIME_ZONE,
     )
 
 
@@ -340,3 +427,7 @@ async def verify_sample(hass: HomeAssistant, msg: dict[str, Any]) -> None:
         key, error = next(iter(result.extraction_errors.items()))
         name = next(entity["name"] for entity in msg[CONF_ENTITIES] if entity["key"] == key)
         raise ValueError(f"{name}: {error}")
+    # Store reliable evidence from the verified response, not a truncated preview.
+    for i, entity in enumerate(msg[CONF_ENTITIES]):
+        if fmt := result.number_formats.get(entity["key"]):
+            msg[CONF_ENTITIES][i] = {**entity, "number_format": fmt}

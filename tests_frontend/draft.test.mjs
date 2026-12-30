@@ -25,11 +25,33 @@ test("a draft cannot accidentally take ownership of an edit or repair", () => {
   assert.equal(repair.replacement, undefined);
 });
 
+test("guided list readings distinguish number positions, items and filter values", () => {
+  const location = {
+    path: "/offers",
+    operation: "unique",
+    item_path: "/price",
+    filter_path: "/city",
+    filter_value: "Dublin",
+  };
+  const draft = new Draft("edit", {
+    ...config,
+    entities: [{ ...amount, ...location, number_index: 0 }],
+  });
+  draft.append = true;
+  const text = "Was £12 now £10";
+  assert.equal(draft.alreadyAdded(location, text), false);
+  draft.original.push({ ...amount, ...location, key: "now", number_index: 1 });
+  assert.equal(draft.alreadyAdded(location, text), true);
+  assert.equal(draft.alreadyAdded({ ...location, filter_value: "Cork" }, text), false);
+  assert.equal(draft.alreadyAdded({ ...location, item_path: "/delivery" }, text), false);
+});
+
 test("list operations drop incompatible metadata and preserve numeric scale", () => {
   const item = { ...amount, item_path: "/cost", filter_path: "/name" };
   setOperation(item, "max");
   assert.equal(asEntity(item).unit, "GBP");
   assert.equal(asEntity(item).filter_value, "");
+  Object.assign(item, { number_index: 1, decimals: 2, pence: true, number_format: "decimal_dot" });
   setOperation(item, "count");
   assert.deepEqual(asEntity(item), {
     key: "price",
@@ -86,6 +108,17 @@ test("empty stored objects and unnamed array fields have safe fallbacks", () => 
   draft.merge({ values: [], root_fields: [{ path: "/items", value_type: "list" }] });
   draft.chooseObject("");
   assert.deepEqual(draft.entities()[0].attributes, { items: "/items" });
+});
+
+test("long JSON paths keep their exact address and distinct bounded keys", () => {
+  const draft = new Draft();
+  const prefix = "/" + "price".repeat(40);
+  const paths = [prefix + "1", prefix + "2", "/---"];
+  for (const path of paths) draft.select({ path, value_type: "int" }, true);
+  const rows = draft.entities();
+  assert.deepEqual(rows.map((row) => row.path), paths);
+  assert.equal(new Set(rows.map((row) => row.key)).size, 3);
+  assert.ok(rows.every((row) => row.name && row.name.length <= 150 && row.key.length <= 150));
 });
 
 test("attribute names and sensor limits are checked before serialization", () => {

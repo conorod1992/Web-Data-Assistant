@@ -5,8 +5,10 @@ from __future__ import annotations
 import math
 import re
 import unicodedata
-from datetime import date, datetime
+from datetime import UTC, date, datetime, tzinfo
 from decimal import Decimal, InvalidOperation
+from email.utils import parsedate_to_datetime
+from itertools import islice
 from typing import Any
 
 from .const import (
@@ -19,6 +21,8 @@ from .const import (
 )
 from .models import WebDataEntityConfig
 
+_NUMBER_LIMIT = 256
+_SEARCH_LIMIT = 4096
 _INVALID_NUMBER = "Expected a finite number. Check the unit and number format."
 # A symbol may be shared by several currencies. Never attach a conflicting
 # measurement unit to a price or silently convert one currency to another.
@@ -44,8 +48,17 @@ _CURRENCY_SYMBOLS = {
     "ILS": "₪",
     "VND": "₫",
     "PHP": "₱",
+    "CHF": "Fr",
+    "SEK": "kr",
+    "NOK": "kr",
+    "DKK": "kr",
+    "PLN": "zł",
+    "ZAR": "R",
 }
 _GROUP = re.compile(r"[0-9]{1,3}(?: [0-9]{3})+")
+_INDIAN_GROUP = re.compile(r"[0-9]{1,2}(?:,[0-9]{2})+,[0-9]{3}")
+_ON = {"1", "true", "yes", "on", "open", "active"}
+_OFF = {"0", "false", "no", "off", "closed", "inactive"}
 # HA and integration attributes must never be supplied by a remote document.
 _RESERVED = {
     "attribution",
@@ -87,25 +100,89 @@ def attribute_names(config: WebDataEntityConfig) -> dict[str, str]:
     return names
 
 
+def is_price_unit(unit: str) -> bool:
+    """A price is a measurement, not cumulative consumption or a balance."""
+    currency = unit.partition("/")[0]
+    return (
+        currency in {"kr", "zł", "p"}
+        or currency in _CURRENCY_SYMBOLS
+        or (len(currency) == 1 and unicodedata.category(currency) == "Sc")
+    )
+
+
+def number_format(sample: Any, unit: str | None) -> str:
+    """Learn punctuation from one textual reading. JSON numbers are already native."""
+    if not isinstance(sample, str):
+        return "auto"
+    # Inspect only the numeric token, not separators in a unit or currency.
+    match = re.search(r"[.,]?[0-9][0-9., ]*", sample)
+    if match:
+        body = match[0].strip()
+        if "." in body and "," in body:
+            return "decimal_dot" if body.rfind(".") > body.rfind(",") else "decimal_comma"
+        for sep, direct, grouped in (
+            (".", "decimal_dot", "decimal_comma"),
+            (",", "decimal_comma", "decimal_dot"),
+        ):
+            if body.count(sep) > 1:
+                return grouped
+            if sep in body and not re.fullmatch(r"[1-9]\d{0,2}[.,]\d{3}", body):
+                return direct
+    # Integer samples alone give no evidence for a separator. Only use
+    # currency conventions where the setup UI can show a specific default.
+    currency = (unit or "").split("/")[0]
+    if currency in {"GBP", "INR", "£", "₹"} or re.search(r"£|₹|GBP|INR", sample):
+        return "decimal_dot"
+    return "auto"
+
+
 def _normalise_number(text: str, unit: str | None, fmt: str) -> str:
     """Remove a known suffix and verify grouping before dropping separators."""
-    if len(text) > 256:
+    if len(text) > _NUMBER_LIMIT:
         raise ValueError(_INVALID_NUMBER)
-    text = " ".join(text.split()).replace("−", "-")
+    text = " ".join(text.split()).replace("−", "-").replace("µ", "μ")
+    unit = (unit or "").replace("µ", "μ")
+    text = text.replace("º", "°")
+    if unit == "kWh" and text.endswith("kwh"):
+        text = text[:-3] + "kWh"
+    if unit == "km/h" and text.endswith("kph"):
+        text = text[:-3] + "km/h"
+    if unit == "m³" and text.endswith("m3"):
+        text = text[:-2] + "m³"
+    if unit == "m²" and text.endswith("m2"):
+        text = text[:-2] + "m²"
+    if unit in ("PLN", "NOK", "SEK", "DKK") and text.endswith(_CURRENCY_SYMBOLS[unit]):
+        text = text.removesuffix(_CURRENCY_SYMBOLS[unit]).rstrip()
+    currency, slash, denominator = unit.partition("/")
+    if fmt == "auto":
+        fmt = number_format(text, unit)
     if unit and text.endswith(unit):
         text = text.removesuffix(unit).rstrip()
+    elif unit in ("°C", "°F") and text.endswith("°"):
+        text = text[:-1].rstrip()
+    elif slash and is_price_unit(currency) and text.endswith("/" + denominator):
+        text = text.removesuffix("/" + denominator).rstrip()
     elif not unit and text.endswith("%"):
         text = text[:-1].rstrip()
     sign = ""
     if text.startswith(("+", "-")):
         sign, text = text[0], text[1:].lstrip()
+    if text.startswith("US$"):
+        text = "USD" + text[3:]
     symbol = None
-    if text and unicodedata.category(text[0]) == "Sc":
+    if text[:3] in _CURRENCY_SYMBOLS:
+        code = text[:3]
+        if unit and currency not in (code, _CURRENCY_SYMBOLS[code]):
+            raise ValueError(
+                "Check the currency code and unit. Currency conversion is not supported."
+            )
+        currency, text = code, text[3:].lstrip()
+    elif text and unicodedata.category(text[0]) == "Sc":
         symbol, text = text[0], text[1:].lstrip()
     elif text and unicodedata.category(text[-1]) == "Sc":
         symbol, text = text[-1], text[:-1].rstrip()
     if symbol and unit:
-        currency = unit.partition("/")[0].strip()
+        currency = currency.strip()
         if currency != symbol and _CURRENCY_SYMBOLS.get(currency) != symbol:
             raise ValueError(
                 "Check the currency symbol and unit. Currency conversion is not supported."
@@ -116,24 +193,17 @@ def _normalise_number(text: str, unit: str | None, fmt: str) -> str:
     if not parts:
         raise ValueError(_INVALID_NUMBER)
     body, exponent = parts.groups()
-    if fmt == "auto":
-        if "." in body and "," in body:
-            decimal = "." if body.rfind(".") > body.rfind(",") else ","
-        else:
-            sep = "," if "," in body else "."
-            if body.count(sep) == 1:
-                whole, fraction = body.split(sep)
-                if len(fraction) == 3 and re.fullmatch(r"[1-9][0-9]{0,2}", whole):
-                    raise ValueError("Ambiguous number. Choose decimal point or decimal comma.")
-            decimal = sep if body.count(sep) <= 1 else ("." if sep == "," else ",")
-    else:
-        decimal = "." if fmt == "decimal_dot" else ","
+    if fmt == "auto" and re.fullmatch(r"[1-9]\d{0,2}[.,]\d{3}", body):
+        raise ValueError("Ambiguous number. Choose decimal point or decimal comma.")
+    decimal = "," if fmt == "decimal_comma" else "."
     grouping = "," if decimal == "." else "."
     whole, point, fraction = body.partition(decimal)
     if point and not fraction.isdigit():
         raise ValueError(_INVALID_NUMBER)
     if grouping in whole and " " in whole:
         raise ValueError(_INVALID_NUMBER)
+    if (currency in ("INR", "₹") or symbol == "₹") and _INDIAN_GROUP.fullmatch(whole):
+        whole = whole.replace(",", "")
     whole = whole.replace(grouping, " ")
     if " " in whole:
         if not _GROUP.fullmatch(whole):
@@ -164,40 +234,159 @@ def parse_number(value: Any, unit: str | None = None, fmt: str = "auto") -> int 
     return result
 
 
-def convert_value(value: Any, config: WebDataEntityConfig) -> Any:
+_TOKEN = re.compile(
+    r"(?:(?<!\d)−\s*|(?:^|(?<=[:=(]))\s*[+-]\s*|(?<!\w)-|(?<!\d)\+)?(?:(?:US\$|[£$€¥₹]|(?<![A-Za-z])(?:GBP|USD|EUR|INR|JPY))\s*(?:[-+−]\s*)?)?(?:\d{1,3}(?:[ \u00a0\u202f]\d{3})+(?!\d)(?:[.,]\d+)?|\d+(?:[.,]\d+)*|[.,]\d+)(?:[eE][+-]?\d+)?(?:\s*p(?:/kWh)?(?![/\w]))?"
+)
+
+
+def numeric_sample(value: Any, config: WebDataEntityConfig) -> Any:
+    """Select a specific occurrence only when the user explicitly chose one."""
+    if config.number_index is not None:
+        if not isinstance(value, str):
+            raise ValueError("Choose a text reading to extract a number.")
+        # Read ahead by one maximum token so the search boundary cannot
+        # silently turn a price like 12.99 into 12 or drop its exponent.
+        tokens = _TOKEN.finditer(value, 0, _SEARCH_LIMIT + _NUMBER_LIMIT)
+        token = next(islice(tokens, config.number_index, None), None)
+        if token is None or token.start() >= _SEARCH_LIMIT:
+            raise ValueError("The selected number is missing from this text.")
+        value = token[0]
+    return value
+
+
+def read_number(value: Any, config: WebDataEntityConfig, fmt: str) -> int | float:
+    """Read one operand before aggregation or optional final rounding."""
+    unit = config.unit
+    if config.pence:
+        if not isinstance(value, str) or not re.search(r"\d\s*p(?:/kWh)?$", value.strip()):
+            raise ValueError("Expected a price in pence.")
+        unit = "p/kWh" if unit == "GBP/kWh" else "p"
+    number = parse_number(value, unit, fmt)
+    return float(Decimal(str(number)) / 100) if config.pence else number
+
+
+def switch_words(config: WebDataEntityConfig) -> tuple[set[str], set[str]]:
+    """Combine the built-in words with custom labels and reject collisions."""
+    on = {word.strip().casefold() for word in config.on_words}
+    off = {word.strip().casefold() for word in config.off_words}
+    if not config.custom_words_only:
+        on.update(_ON)
+        off.update(_OFF)
+    elif not on or not off:
+        raise ValueError("Enter at least one word for each state or include the standard words.")
+    if on & off or "" in on or "" in off:
+        raise ValueError("Choose different, non-empty words for on and off.")
+    return on, off
+
+
+def _date(text: str, fmt: str) -> date:
+    if fmt == "iso":
+        if re.fullmatch(r"\d{1,2} [A-Za-z]+ \d{4}|[A-Za-z]+ \d{1,2}, \d{4}", text):
+            parts = text.replace(",", "").split()
+            if parts[0].isalpha():
+                parts[0], parts[1] = parts[1], parts[0]
+            months = "january february march april may june july august september october november december".split()
+            month = next((i for i, m in enumerate(months, 1) if parts[1].lower() in (m, m[:3])), 0)
+            return date(int(parts[2]), month, int(parts[0]))
+        return date.fromisoformat(text)
+    match = re.fullmatch(r"(\d{1,2})([/.-])(\d{1,2})\2(\d{4})", text)
+    if not match:
+        raise ValueError
+    a, _, b, year = match.groups()
+    day, month = (a, b) if fmt == "day_first" else (b, a)
+    return date(int(year), int(month), int(day))
+
+
+def _timestamp(text: str, fmt: str, zone: tzinfo | None, repeated: str) -> datetime:
+    if fmt != "auto" or re.fullmatch(r"-?(?:\d{10}|\d{13})(?:\.\d+)?", text):
+        if not re.fullmatch(r"-?\d{1,15}(?:\.\d+)?", text):
+            raise ValueError
+        millis = fmt == "unix_ms" or (fmt == "auto" and len(text.lstrip("-").split(".")[0]) == 13)
+        return datetime.fromtimestamp(float(text) / (1000 if millis else 1), UTC)
+    if re.match(r"^(?:[A-Za-z]{3}, )?\d{1,2} [A-Za-z]{3} \d{4} ", text):
+        timestamp = parsedate_to_datetime(text)
+        if timestamp.tzinfo is None:
+            # email.utils returns naive times for both -0000 and unknown names.
+            suffix = re.split(r"\d{1,2}:\d\d(?::\d\d)?", text, maxsplit=1)[-1].strip()
+            if suffix == "-0000":
+                return timestamp.replace(tzinfo=UTC)
+            if suffix:
+                raise ValueError
+    else:
+        timestamp = datetime.fromisoformat(text)
+    if timestamp.tzinfo is not None:
+        return timestamp
+    if zone is None or not re.search(r"[Tt ]\d{2}", text):
+        raise ValueError
+    # A clock change can skip a local time or map it to two different instants.
+    local = timestamp.replace(tzinfo=zone, fold=int(repeated == "second"))
+    if local.astimezone(UTC).astimezone(zone).replace(tzinfo=None) != timestamp or (
+        repeated == "reject" and local.utcoffset() != local.replace(fold=1).utcoffset()
+    ):
+        raise ValueError
+    return local
+
+
+def round_reading(value: Any, decimals: int | None) -> Any:
+    """Return integral readings at zero precision in previews and polls."""
+    if decimals is None or type(value) not in (int, float):
+        return value
+    return round(value) if decimals == 0 else round(value, decimals)
+
+
+def convert_value(value: Any, config: WebDataEntityConfig, zone: tzinfo | None = None) -> Any:
     """Return a HA native value or a user-facing, data-free extraction error."""
     kind = config.value_type
-    if kind == VALUE_JSON:
+    if value is None or kind == VALUE_JSON:
         return value
     if kind == VALUE_NUMBER or config.unit or config.state_class:
         # Legacy page selections and numeric strings were saved as text with a unit.
-        return parse_number(value, config.unit, config.number_format)
+        return read_number(numeric_sample(value, config), config, config.number_format)
     if kind in (VALUE_BOOLEAN, VALUE_BINARY):
         text = str(value).strip().casefold()
-        if text in {"1", "true", "yes", "on", "open", "active"}:
+        on, off = switch_words(config)
+        if config.word_match != "exact":
+            # Match longer configured phrases before their component words.
+            # Unrecognised negation is ambiguous, not evidence for either state.
+            pattern = "|".join(re.escape(w) for w in sorted(on | off, key=len, reverse=True))
+            start = r"(?<!\w)" if config.word_match == "contains" else "^"
+            end = "" if config.word_match == "literal_prefix" else r"(?!\w)"
+            states = set()
+            cursor = 0
+            for match in re.finditer(start + "(?:" + pattern + ")" + end, text):
+                if re.search(
+                    r"(?:\bnot|\bnever|\bno|n['’]t)\s+(?:(?:currently|yet|presently|fully|longer|completely|normally)\s+)?$",
+                    text[cursor : match.start()],
+                ):
+                    raise ValueError("Choose explicit words for a negated on/off state.")
+                cursor = match.end()
+                states.add(match[0] in on)
+                if len(states) > 1:
+                    break
+            if len(states) != 1:
+                raise ValueError("The on/off words need to match exactly one state.")
+            active = states.pop()
+        elif text in on:
             active = True
-        elif text in {"0", "false", "no", "off", "closed", "inactive"}:
+        elif text in off:
             active = False
         else:
             raise ValueError("Expected an on/off, yes/no, open/closed, true/false or 1/0 value.")
         return active if kind == VALUE_BINARY else str(active).lower()
     if kind == VALUE_DATE:
         try:
-            return date.fromisoformat(str(value).strip())
-        except ValueError as err:
-            raise ValueError("Expected a date such as 2026-12-29.") from err
-    if kind == VALUE_TIMESTAMP:
-        try:
-            timestamp = datetime.fromisoformat(str(value).strip())
-            if timestamp.tzinfo is None:
-                raise ValueError
-            return timestamp
+            return _date(str(value).strip(), config.date_format)
         except ValueError as err:
             raise ValueError(
-                "Expected an ISO timestamp with a time zone, e.g. 2026-12-29T12:00:00Z."
+                "Expected a date in the selected order. Check the date format."
             ) from err
-    if value is None:
-        raise ValueError("The selected value is null.")
+    if kind == VALUE_TIMESTAMP:
+        try:
+            return _timestamp(str(value).strip(), config.time_format, zone, config.repeated_hour)
+        except (ValueError, OverflowError, OSError, TypeError) as err:
+            raise ValueError(
+                "Check the timestamp format. For clock changes, include a time zone offset."
+            ) from err
     if isinstance(value, (dict, list)):
         raise ValueError("Choose a single value or store structured data as an attribute.")
     return str(value)

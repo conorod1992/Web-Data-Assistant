@@ -1,17 +1,22 @@
 import { LitElement, html, nothing } from "lit";
 import { keyed } from "lit/directives/keyed.js";
 import { styles } from "./styles.js";
+import { needsFormat } from "./metadata.js";
 import { Draft } from "./draft.js";
 import { request } from "./request.js";
 import { behaviour, check, error, requestView, status } from "./controls.js";
 import { sources } from "./sources.js";
 import { jsonView } from "./json.js";
-import { pageView } from "./page.js";
+import { add, pageView } from "./page.js";
 import { preview } from "./preview.js";
 import { Setup } from "./setup.js";
 import { guide } from "./guide.js";
 
 const domain = "web_data_assistant/";
+// HA can evict a hidden panel without unloading the document. Keep at most one
+// unfinished draft per authenticated connection in this tab. The URL, headers,
+// request body and samples never enter history, localStorage or sessionStorage.
+const unfinished = new WeakMap();
 const titles = {
   edit: "Edit source",
   duplicate: "Duplicate source",
@@ -35,7 +40,24 @@ class WebDataAssistantPanel extends LitElement {
   generation = 0;
   recipeRevision = 0;
   warnBeforeLeaving = (event) => {
-    if (this.dirty) event.preventDefault();
+    if (this.dirty || this.resume) event.preventDefault();
+  };
+  warnBeforeBack = (event) => {
+    if (!this.dirty || location.pathname === this.route.path) return;
+    if (this.canLeave()) {
+      this.draft = null;
+      this.requestUpdate();
+      return;
+    }
+    // popstate fires after the browser changed the URL. Keep HA on the
+    // existing route when the user declines to discard their work.
+    event.stopImmediatePropagation();
+    // HA may already have scheduled an unmount. If it remounts this view
+    // during the route change, honour the answer without a second prompt.
+    this.returning = true;
+    requestAnimationFrame(() => (this.returning = false));
+    history.pushState(this.route.state, "", this.route.href);
+    window.dispatchEvent(new CustomEvent("location-changed"));
   };
   // HA handles sidebar links inside the page, without firing beforeunload.
   // Leave new-tab clicks, non-navigation controls and other panels alone.
@@ -44,9 +66,13 @@ class WebDataAssistantPanel extends LitElement {
     const path = event.composedPath();
     if (!path.some((node) => node.localName === "ha-sidebar")) return;
     const link = path.find((node) => node.localName === "a");
-    if (link?.href && link.target !== "_blank" && !this.canLeave()) {
+    if (!link?.href || link.target === "_blank" || !this.dirty) return;
+    if (!this.canLeave()) {
       event.preventDefault();
       event.stopPropagation();
+    } else {
+      this.draft = null;
+      this.requestUpdate();
     }
   };
   get dirty() {
@@ -78,8 +104,23 @@ class WebDataAssistantPanel extends LitElement {
   }
   set hass(value) {
     const first = !this._hass;
+    const changed =
+      !first &&
+      (this._hass.connection !== value.connection ||
+        this._hass.user?.id !== value.user?.id ||
+        this._hass.user?.is_admin !== value.user?.is_admin);
+    if (changed) unfinished.delete(this._hass.connection);
     this._hass = value;
-    if (this.isConnected && first) this.loadSources();
+    if (changed) {
+      this.generation++;
+      this.listRequest++;
+      this.draft = this.resume = this.busy = this.commit = null;
+      this.created = this.deleting = this.menu = null;
+      this.message = this.actionError = this.listError = "";
+      this.items = [];
+      this.share(null);
+    }
+    if (this.isConnected && (first || changed)) this.activate();
     // HA delivers a new state map when entities change. The editor has its
     // own draft and should not render for unrelated changes elsewhere in HA.
     if (!this.draft) this.requestUpdate();
@@ -88,26 +129,98 @@ class WebDataAssistantPanel extends LitElement {
   connectedCallback() {
     super.connectedCallback();
     window.addEventListener("beforeunload", this.warnBeforeLeaving);
+    window.addEventListener("popstate", this.warnBeforeBack, true);
     window.addEventListener("click", this.warnBeforeSidebar, true);
-    if (this.hass) this.loadSources();
+    if (this.hass) this.activate();
     this.timer = setInterval(() => {
       if (!this.draft && !this.busy && !this.loadingList && !document.hidden) this.loadSources();
     }, 15000);
   }
   disconnectedCallback() {
     window.removeEventListener("beforeunload", this.warnBeforeLeaving);
+    window.removeEventListener("popstate", this.warnBeforeBack, true);
     window.removeEventListener("click", this.warnBeforeSidebar, true);
     clearInterval(this.timer);
     this.generation++;
     this.listRequest++;
     this.busy = null;
+    // A cached HA panel can replace us synchronously in an earlier popstate
+    // listener. The new path is already visible even though ours never ran.
+    if (this.dirty && location.pathname !== this.route.path && !document.hidden) {
+      if (this.canLeave()) this.draft = null;
+      else {
+        this.returning = true;
+        const { state, href } = this.route;
+        history.pushState(state, "", href);
+        queueMicrotask(() => window.dispatchEvent(new CustomEvent("location-changed")));
+      }
+    }
+    if (this.dirty && this.hass?.user?.id && this.hass.connection) {
+      const { guide, ...data } = this.draft;
+      const { p, d, ...steps } = guide || {};
+      // One clone preserves references between Maps, rows and the chosen
+      // match, but isolates the draft from late requests on the old panel.
+      const record = structuredClone({ data, steps: guide ? steps : null });
+      record.user = this.hass.user.id;
+      record.returning = this.returning && !document.hidden;
+      if (data.saving) record.pending = this.commit;
+      unfinished.set(this.hass.connection, record);
+    }
+    this.resume = null;
     this.draft = null;
     this.share(null);
     super.disconnectedCallback();
   }
 
+  async activate() {
+    const { connection, user } = this.hass;
+    if (user?.is_admin === false) {
+      unfinished.delete(connection);
+      this.listError = "An administrator account is required to manage web sensors.";
+      this.requestUpdate();
+      return;
+    }
+    const record = unfinished.get(connection);
+    if (!record || record.user !== user?.id) {
+      unfinished.delete(connection);
+      return this.loadSources();
+    }
+    this.resume = record;
+    if (record.returning && !record.pending) return this.restore(true);
+    this.requestUpdate();
+    if (record.pending) {
+      const saved = await record.pending;
+      if (this.resume !== record) return;
+      if (saved) {
+        this.restore(false);
+        return;
+      }
+      record.pending = null;
+      record.data.saveError = "Saving failed. Check the source before trying again.";
+      this.requestUpdate();
+    }
+  }
+
+  restore(keep) {
+    const { data, steps } = this.resume;
+    unfinished.delete(this.hass.connection);
+    this.resume = null;
+    if (!keep) return this.transition(null);
+    this.rememberRoute();
+    const d = (this.draft = Object.assign(Object.create(Draft.prototype), data));
+    d.loading = d.testing = d.saving = false;
+    if (d.picker) d.picker.busy = false;
+    if (steps) d.guide = Object.assign(new Setup(this, d, steps.step), steps);
+    this.requestUpdate();
+    this.top();
+  }
+
+  rememberRoute() {
+    this.route = { path: location.pathname, href: location.href, state: history.state };
+  }
+
   async loadSources() {
-    if (!this.hass || this.draft) return;
+    if (!this.hass || this.draft || this.resume) return;
     const id = ++this.listRequest;
     this.loadingList = true;
     this.requestUpdate();
@@ -145,6 +258,7 @@ class WebDataAssistantPanel extends LitElement {
 
   transition(mode, config, issue) {
     const next = mode ? new Draft(mode, config, issue) : null;
+    if (mode) this.rememberRoute();
     this.generation++;
     this.draft = next;
     this.created = null;
@@ -279,8 +393,9 @@ class WebDataAssistantPanel extends LitElement {
   touch() {
     if (this.draft) {
       this.draft.saveError = "";
+      this.draft.saveCode = "";
       this.draft.sample = null;
-      this.draft.revision = (this.draft.revision || 0) + 1;
+      this.draft.revision++;
     }
     this.requestUpdate();
   }
@@ -293,6 +408,7 @@ class WebDataAssistantPanel extends LitElement {
     d.loading = false;
     d.error = d.status = d.requestError = "";
     d.outdated = !!(d.result || d.matches.length || d.pendingPage || d.pageRows.some((r) => r.sample));
+    if (!d.guide) d.matches = [];
     this.touch();
   }
   async loadJSON(d) {
@@ -332,12 +448,16 @@ class WebDataAssistantPanel extends LitElement {
       const data = await this.hass.callWS({
         type: domain + "test_source",
         ...request(d.form),
+        ...(d.target ? { entry_id: d.target } : {}),
         source_type: d.form.source_type,
         entities: d.entities(),
       });
       if (revision === d.revision) d.sample = data;
     } catch (e) {
-      if (revision === d.revision) d.saveError = e.message || "Unable to test the readings.";
+      if (revision === d.revision) {
+        d.saveError = e.message || "Unable to test the readings.";
+        d.saveCode = e.code;
+      }
     } finally {
       d.testing = false;
       this.requestUpdate();
@@ -346,12 +466,25 @@ class WebDataAssistantPanel extends LitElement {
 
   async save(d) {
     if (this.draft !== d || d.saving || d.testing) return;
+    if (!d.guide && d.mode !== "repair" && d.form.source_type === "scrape" && d.pendingPage) {
+      add(this, d);
+      const problem = d.error || d.validationError();
+      if (problem) {
+        d.saveError = problem;
+        return;
+      }
+    }
     d.saving = true;
     d.saveError = "";
     this.requestUpdate();
     try {
       const msg = d.message();
-      const result = await this.hass.callWS(msg);
+      const pending = this.hass.callWS(msg);
+      this.commit = pending.then(
+        () => true,
+        () => false,
+      );
+      const result = await pending;
       if (this.draft !== d) return;
       if (d.mode === "repair" && result.source)
         this.items = this.items.map((s) => (s.entry_id === d.target ? result.source : s));
@@ -370,6 +503,7 @@ class WebDataAssistantPanel extends LitElement {
       this.requestUpdate();
     } catch (e) {
       d.saveError = e.message || "Unable to save. Check the source settings.";
+      d.saveCode = e.code;
       this.requestUpdate();
       await this.updateComplete;
       this.renderRoot.querySelector(".save .error")?.scrollIntoView({ block: "nearest" });
@@ -382,12 +516,18 @@ class WebDataAssistantPanel extends LitElement {
   editor(d) {
     const repair = d.mode === "repair",
       json = d.form.source_type === "json";
-    const invalid = d.validationError();
+    const pending = !repair && !json && d.pendingPage;
+    const invalid =
+      pending && !pending.name.trim()
+        ? "Name the selected reading or discard it before saving."
+        : pending && needsFormat(pending)
+          ? "Choose how the website displays larger numbers before saving."
+          : d.validationError();
     const canSave = repair
       ? json
         ? d.replacement !== undefined
         : !!d.selected
-      : d.entities().length && !invalid && d.form.url.trim() && d.form.source_name.trim();
+      : (pending || d.entities().length) && !invalid && d.form.url.trim() && d.form.source_name.trim();
     return html`<fieldset ?disabled=${d.saving}>
       ${requestView(this, d)}
       ${json ? html`${error(d.error)}${status(d.status)}${jsonView(this, d)}` : pageView(this, d)}
@@ -405,12 +545,27 @@ class WebDataAssistantPanel extends LitElement {
             : nothing
         }
         ${d.sample ? status(Object.keys(d.sample.errors).length ? "Check the highlighted readings above." : "Readings verified. See the samples above.") : nothing}
+        ${
+          pending
+            ? html`<div class="notice">
+                The selected reading will be added when you save.
+                <button
+                  @click=${() => {
+                    d.selected = d.pendingPage = d.picker = null;
+                    this.touch();
+                  }}
+                >
+                  Discard selected reading
+                </button>
+              </div>`
+            : nothing
+        }
         ${error(d.saveError || invalid)}
         <div class="savebar">
           <button @click=${() => this.leave()}>
             ${d.mode === "edit" ? "Cancel edit" : repair ? "Cancel repair" : "Cancel"}
           </button>
-          ${repair ? nothing : html`<button ?disabled=${!canSave || d.testing || d.loading} @click=${() => this.test(d)}>${d.testing ? "Testing…" : "Test readings"}</button>`}
+          ${repair ? nothing : html`<button ?disabled=${!!pending || !canSave || d.testing || d.loading} @click=${() => this.test(d)}>${d.testing ? "Testing…" : "Test readings"}</button>`}
           <button
             class="primary"
             ?disabled=${!canSave || d.saving || d.testing || d.loading}
@@ -440,7 +595,29 @@ class WebDataAssistantPanel extends LitElement {
         </div>
         ${d ? html`<button ?disabled=${d.saving} @click=${() => this.leave()}>← Sources</button>` : nothing}
       </header>
-      ${d ? keyed(d, d.guide ? guide(this, d) : this.editor(d)) : sources(this)}
+      ${
+        this.resume
+          ? html`<section class="card stack">
+              <h2>${this.resume.pending ? "Finishing your save…" : "Continue where you left off?"}</h2>
+              ${
+                this.resume.pending
+                  ? nothing
+                  : html` <p>
+                        Your unfinished setup is available in this tab. Reloading or closing the tab
+                        clears it.
+                      </p>
+                      <div class="actions">
+                        <button class="primary" @click=${() => this.restore(true)}>
+                          Continue setup
+                        </button>
+                        <button @click=${() => this.restore(false)}>Discard draft</button>
+                      </div>`
+              }
+            </section>`
+          : d
+            ? keyed(d, d.guide ? guide(this, d) : this.editor(d))
+            : sources(this)
+      }
     </main>`;
   }
 }

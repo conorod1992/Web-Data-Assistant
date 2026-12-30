@@ -16,7 +16,7 @@ class ValuePreview extends LitElement {
     `,
   ];
   set sample({ hass, raw, entity }) {
-    let value = raw.preview;
+    let value = raw.value_type === "NoneType" ? null : raw.preview;
     if (["int", "float"].includes(raw.value_type) && Number.isFinite(Number(value)))
       value = Number(value);
     const signature = JSON.stringify({ value, entity });
@@ -33,7 +33,7 @@ class ValuePreview extends LitElement {
         this.message =
           "Converted value: " +
           displayValue(entity.value_type, result.preview) +
-          (entity.unit ? " " + entity.unit : "");
+          (entity.unit && value !== null ? " " + entity.unit : "");
       } catch (e) {
         if (this.last !== signature) return;
         this.invalid = true;
@@ -76,6 +76,7 @@ export function preview(d) {
       const issue = d.sample && Object.hasOwn(d.sample.errors, item.key) && d.sample.errors[item.key];
       const unit =
         item.unit &&
+        sample !== "Unknown" &&
         !String(sample ?? "")
           .trim()
           .endsWith(item.unit)

@@ -38,7 +38,9 @@ class Weather(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(
                 (
-                    '<meta charset="windows-1252"><p id="cost">£12<span>.99</span></p><div>In stock</div><div>In stock</div>'
+                    '<meta charset="windows-1252"><p id="cost"><span>£12</span> \n <span>.99</span></p><div>In stock</div><div>In stock</div>'
+                    '<p id="degrees"><span>14</span> \n <span>.6 °C</span></p>'
+                    '<aside hidden><b class="offer">3</b><b class="offer">7</b></aside><b class="offer">5</b>'
                     '<script type="application/ld+json">{"town":"Dublin"}</script>'
                 ).encode("cp1252")
             )
@@ -59,11 +61,21 @@ class Weather(BaseHTTPRequestHandler):
             self.wfile.write(json.dumps({"places": places}).encode())
             return
         if not self.offline:
+            # Keep the five-item native setup fixture small enough for HA's
+            # checkboxes. Use a larger response for the existing source.
+            station = {
+                "gust": None,
+                "energy_price": "€0.25/kWh",
+                "shop": "Open now",
+                "epoch": 1700000000123,
+                "local_time": "2026-12-29 06:00:00",
+            }
             self.wfile.write(
                 json.dumps(
                     {
                         "temp": "21 °C",
                         "open": "yes",
+                        **(station if self.path == "/station" else {}),
                         "data": {"station": "Dublin"},
                         "date": "2026-12-29",
                         "observed": "2026-12-29T11:00:00Z",
@@ -81,7 +93,8 @@ async def boot(config_dir: str, url: str, port: str, cycle: str):
     from homeassistant.helpers import entity_registry as er
     from homeassistant.setup import async_setup_component
 
-    if cycle == "0":
+    cache_test = bool(os.environ.get("WDA_BROWSER_CACHE")) and Path(config_dir).name == "0.7.0"
+    if cycle == "0" or (cache_test and cycle == "previous"):
         from homeassistant.components.onboarding import STEPS, STORAGE_VERSION
 
         storage = Path(config_dir, ".storage")
@@ -111,7 +124,7 @@ async def boot(config_dir: str, url: str, port: str, cycle: str):
         "http": {"server_host": ["127.0.0.1"], "server_port": int(port)},
         "frontend": {},
     }
-    if os.environ.get("WDA_BROWSER"):
+    if os.environ.get("WDA_BROWSER") or cache_test:
         config["recorder"] = {}
     assert await bootstrap.async_from_config_dict(config, hass)
     await hass.async_start()
@@ -122,6 +135,17 @@ async def boot(config_dir: str, url: str, port: str, cycle: str):
         assert await async_setup_component(hass, DOMAIN, {})
         if cycle in ("previous", "upgraded"):
             await verify_upgrade(hass, url, cycle == "previous")
+            if cache_test:
+                await check_panel(
+                    hass,
+                    url,
+                    port,
+                    "ha_cached_upgrade.mjs",
+                    {
+                        "profile": hass.config.path("browser-profile"),
+                        "phase": cycle,
+                    },
+                )
             return
         if cycle == "0":
             result = await hass.config_entries.flow.async_init(
@@ -131,7 +155,7 @@ async def boot(config_dir: str, url: str, port: str, cycle: str):
                     "_panel_create": True,
                     "source_name": "Station",
                     "source_type": "json",
-                    "url": url,
+                    "url": url.rsplit("/", 1)[0] + "/station",
                     "failure_mode": "keep_last",
                     "entities": [
                         {
@@ -145,6 +169,34 @@ async def boot(config_dir: str, url: str, port: str, cycle: str):
                             "attributes": {"data": "/data"},
                         },
                         {"key": "door", "name": "Door", "path": "/open", "value_type": "binary"},
+                        {
+                            "key": "gust",
+                            "name": "Gust",
+                            "path": "/gust",
+                            "value_type": "number",
+                            "unit": "m/s",
+                        },
+                        {
+                            "key": "shop",
+                            "name": "Shop",
+                            "path": "/shop",
+                            "value_type": "binary",
+                            "on_words": ["Open now"],
+                            "off_words": ["Back later"],
+                        },
+                        {
+                            "key": "epoch",
+                            "name": "Updated",
+                            "path": "/epoch",
+                            "value_type": "timestamp",
+                            "time_format": "unix_ms",
+                        },
+                        {
+                            "key": "local_time",
+                            "name": "Local time",
+                            "path": "/local_time",
+                            "value_type": "timestamp",
+                        },
                         {"key": "day", "name": "Day", "path": "/date", "value_type": "date"},
                         {
                             "key": "time",
@@ -179,11 +231,26 @@ async def boot(config_dir: str, url: str, port: str, cycle: str):
         if cycle != "0":
             assert "503" in health.attributes["source_error"]
         assert state("door", "binary_sensor").state == "on"
+        assert state("shop", "binary_sensor").state == "on"
+        assert state("gust").state == ("unknown" if cycle == "0" else "unavailable")
+        assert state("epoch").state.startswith("2023-11-14T22:13:20")
+        # HA is set to America/New_York. The response has no UTC offset.
+        assert state("local_time").state.startswith("2026-12-29T11:00:00")
         assert state("day").state == "2026-12-29"
         assert state("time").state.startswith("2026-12-29T11:00:00")
         print(f"Boot {cycle}: {reading}", flush=True)
+        if cycle == "0":
+            hass.config_entries.async_update_entry(entry, title="Local weather")
+        assert entry.title == "Local weather"
         if cycle == "0" and os.environ.get("WDA_BROWSER"):
             await check_panel(hass, url, port)
+            assert entry.title == "Local weather"
+            price = next(
+                row for row in entry.data["entities"] if row.get("path") == "/energy_price"
+            )
+            assert price["unit"] == "EUR/kWh" and price["number_format"] == "decimal_dot"
+            assert price["state_class"] == "measurement" and "device_class" not in price
+            assert state(price["key"]).state == "0.25" and state("gust").state == "unknown"
     finally:
         await hass.async_stop()
 
@@ -202,6 +269,7 @@ async def check_setup(hass, url, port):
         await hass.async_block_till_done()
         (entry,) = hass.config_entries.async_entries(DOMAIN)
         assert entry.title == "Native station" and entry.state.value == "loaded"
+        assert not entry.data.get("headers"), "Cleared headers came back after a retry"
         assert "/open" in {row["path"] for row in entry.data["entities"]}
         assert entry.options["scan_interval"] == 17
         await hass.config_entries.async_remove(entry.entry_id)
@@ -240,9 +308,15 @@ async def check_setup(hass, url, port):
                 retry = await submit(path, {"url": url + "/expired"}, "source")
                 assert retry["errors"] == {"base": "unauthorized"}
             if mode == "json_full":
-                options = await submit(path, {"url": target, "connection_options": True}, "connection")
+                options = await submit(
+                    path, {"url": target, "connection_options": True}, "connection"
+                )
                 assert {field["name"] for field in options["data_schema"]} == {
-                    "url", "method", "headers", "payload", "verify_ssl"
+                    "url",
+                    "method",
+                    "headers",
+                    "payload",
+                    "verify_ssl",
                 }
             await submit(path, {"url": target}, "scrape_search" if page else "json_mode")
             if page:
@@ -301,7 +375,7 @@ async def check_setup(hass, url, port):
             print(f"HA setup and options over HTTP passed for {mode}", flush=True)
 
 
-async def check_panel(hass, url, port, script="ha_panel.mjs"):
+async def check_panel(hass, url, port, script="ha_panel.mjs", extra=None):
     """Use only the disposable loopback instance, with credentials passed via stdin."""
     from homeassistant.auth.const import GROUP_ID_ADMIN
 
@@ -321,11 +395,32 @@ async def check_panel(hass, url, port, script="ha_panel.mjs"):
         str(Path(__file__).with_name(script)),
         stdin=asyncio.subprocess.PIPE,
     )
-    await proc.communicate(json.dumps({"auth": auth, "url": url}).encode())
+    await proc.communicate(json.dumps({"auth": auth, "url": url, **(extra or {})}).encode())
     assert proc.returncode == 0, "The live HA panel check failed"
 
 
+def check_metadata():
+    """Use the installed HA's unit and statistics rules for all suggestions."""
+    from homeassistant.components.sensor.const import (
+        DEVICE_CLASS_STATE_CLASSES,
+        DEVICE_CLASS_UNITS,
+    )
+
+    choices = {
+        device: {"units": list(units), "states": list(DEVICE_CLASS_STATE_CLASSES[device])}
+        for device, units in DEVICE_CLASS_UNITS.items()
+        if units and device in DEVICE_CLASS_STATE_CLASSES
+    }
+    subprocess.run(
+        ["node", str(Path(__file__).with_name("ha_metadata.mjs"))],
+        input=json.dumps(choices).encode(),
+        check=True,
+    )
+
+
 def main():
+    if os.environ.get("WDA_BROWSER"):
+        check_metadata()
     with (
         tempfile.TemporaryDirectory() as folder,
         ThreadingHTTPServer(("127.0.0.1", 0), Weather) as server,

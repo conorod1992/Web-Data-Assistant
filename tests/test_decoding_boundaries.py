@@ -78,5 +78,4 @@ def test_native_integer_beyond_python_string_limit_uses_safe_error():
 
 
 def test_null_is_not_literal_none():
-    with pytest.raises(ValueError, match="null"):
-        convert_value(None, WebDataEntityConfig("x", "X"))
+    assert convert_value(None, WebDataEntityConfig("x", "X")) is None

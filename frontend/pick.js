@@ -60,7 +60,16 @@ function listPicker(g) {
                             row.filter_path === field &&
                             row.filter_value === record.get(field).preview;
                           const found = d.extra.find(same);
-                          const disabled = d.append && d.original.some(same);
+                          const disabled = d.alreadyAdded(
+                            {
+                              path: list.path,
+                              operation: "unique",
+                              item_path: key,
+                              filter_path: field,
+                              filter_value: record.get(field).preview,
+                            },
+                            sample.preview,
+                          );
                           return html`<label class="json-row"
                             ><input
                               type="checkbox"
@@ -108,19 +117,10 @@ function matches(g) {
       options.length
         ? options.map((m) => {
             const rating = m.candidates?.[0]?.stability;
-            const added =
-              d.append &&
-              d.original.some(
-                (r) =>
-                  !r.operation &&
-                  r.selector === m.selector &&
-                  (r.index ?? 0) === (m.index ?? 0) &&
-                  (r.attribute ?? null) === (m.attribute ?? null) &&
-                  (r.embedded_path ?? null) === (m.embedded_path ?? null),
-              );
+            const added = d.alreadyAdded(m, m.text);
             return html`<div class="stack">
               <button class="pick" ?disabled=${added} @click=${() => g.pick(m)}>
-                <strong>${m.text}</strong><span>${m.context}</span>
+                <strong>${m.text}</strong><span>${m.hidden ? "Hidden on the page · " : ""}${m.context}</span>
                 <span
                   >${added ? "Already added" : d.matches.length === 1 ? "Use this reading →" : "Choose →"}</span
                 >
@@ -174,8 +174,7 @@ export function selection(g) {
         values.length
           ? values.map((sample) => {
               const { title, location } = readingLabel(sample.path);
-              const disabled =
-                d.append && d.original.some((row) => row.path === sample.path && !row.operation);
+              const disabled = d.alreadyAdded(sample, sample.preview);
               return html`<label class="choice">
                 <input
                   type="checkbox"

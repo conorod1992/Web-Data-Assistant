@@ -20,7 +20,13 @@ from homeassistant.helpers.selector import (
 )
 from homeassistant.util import slugify
 
-from .client import WebDataClient, WebDataConnectionError, WebDataError
+from .client import (
+    WebDataClient,
+    WebDataConnectionError,
+    WebDataError,
+    WebDataRedirectAuthError,
+    WebDataRedirectError,
+)
 from .const import (
     CONF_ENTITIES,
     CONF_FAILURE_MODE,
@@ -39,10 +45,13 @@ from .const import (
     DEFAULT_SCAN_INTERVAL_MINUTES,
     DEFAULT_VERIFY_SSL,
     DOMAIN,
-    FAILURE_KEEP_LAST,
+    FAILURE_MODES,
     FAILURE_UNAVAILABLE,
+    MAX_READING_LENGTH,
+    MAX_READINGS,
     METHOD_GET,
     METHOD_POST,
+    NUMBER_FORMATS,
     SOURCE_JSON,
     SOURCE_SCRAPE,
     VALUE_BOOLEAN,
@@ -54,7 +63,7 @@ from .extraction import discover_json_candidates, find_html_text_matches
 from .frontend import async_register_frontend
 from .models import HtmlMatch, JsonCandidate, WebDataEntityConfig
 from .urls import display_origin
-from .values import parse_number
+from .values import is_price_unit, number_format, parse_number
 from .websocket import async_register_websocket_commands
 
 
@@ -62,6 +71,7 @@ class WebDataAssistantConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     """Handle a config flow for Web Data Assistant."""
 
     VERSION = 1
+    MINOR_VERSION = 2
 
     def __init__(self) -> None:
         """Initialise flow state."""
@@ -155,11 +165,16 @@ class WebDataAssistantConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                         verify_ssl=self._source.get(CONF_VERIFY_SSL, DEFAULT_VERIFY_SSL),
                         parse_json=self._source[CONF_SOURCE_TYPE] == SOURCE_JSON,
                     )
+                except WebDataRedirectAuthError:
+                    errors["base"] = "redirect_auth"
+                except WebDataRedirectError:
+                    errors["base"] = "unsafe_redirect"
                 except WebDataConnectionError as err:
                     errors["base"] = {
                         401: "unauthorized",
                         403: "forbidden",
                         404: "not_found",
+                        429: "rate_limited",
                     }.get(err.status, "cannot_connect")
                 except WebDataError:
                     errors["base"] = "cannot_connect"
@@ -198,7 +213,9 @@ class WebDataAssistantConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
         return self.async_show_form(
             step_id="connection" if advanced else "source",
-            data_schema=vol.Schema(fields),
+            # Redisplay the submitted text only within this active admin flow.
+            # A cleared field must never fall back to a previously submitted key.
+            data_schema=self.add_suggested_values_to_schema(vol.Schema(fields), user_input or {}),
             errors=errors,
         )
 
@@ -220,7 +237,9 @@ class WebDataAssistantConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
         if user_input is not None:
             selected: list[str] = user_input.get("selected_values", [])
-            if not selected:
+            if len(selected) > MAX_READINGS:
+                errors["base"] = "too_many_readings"
+            elif not selected:
                 errors["base"] = "select_value"
             else:
                 entities: list[dict[str, Any]] = []
@@ -256,12 +275,15 @@ class WebDataAssistantConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         )
         return self.async_show_form(
             step_id="json_values",
-            data_schema=vol.Schema(
-                {
-                    vol.Required("selected_values"): SelectSelector(
-                        SelectSelectorConfig(options=options, multiple=True)
-                    )
-                }
+            data_schema=self.add_suggested_values_to_schema(
+                vol.Schema(
+                    {
+                        vol.Required("selected_values"): SelectSelector(
+                            SelectSelectorConfig(options=options, multiple=True)
+                        )
+                    }
+                ),
+                user_input or {},
             ),
             errors=errors,
             description_placeholders={
@@ -364,14 +386,19 @@ class WebDataAssistantConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         if match is None:
             return await self.async_step_scrape_search()
 
+        fmt = number_format(match.text, None)
         if user_input is not None:
             name = str(user_input.get("sensor_name", "")).strip()
+            unit = str(user_input.get(CONF_UNIT, "")).strip()
+            fmt = user_input.get("number_format", "auto")
+            if fmt == "auto":
+                fmt = number_format(match.text, unit)
             if not name:
                 errors["sensor_name"] = "required"
-            elif user_input.get(CONF_UNIT) and not self._valid_reading(
-                match.text, user_input[CONF_UNIT]
-            ):
+            elif unit and not self._valid_reading(match.text, unit, fmt):
                 errors[CONF_UNIT] = "invalid_number"
+            elif unit and fmt == "auto":
+                errors["number_format"] = "choose_format"
             elif any(
                 entity.get("selector") == match.selector
                 and int(entity.get("index", 0)) == match.index
@@ -384,33 +411,45 @@ class WebDataAssistantConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     name=name,
                     selector=match.selector,
                     index=match.index,
-                    unit=str(user_input.get(CONF_UNIT, "")).strip() or None,
-                    value_type=VALUE_NUMBER
-                    if str(user_input.get(CONF_UNIT, "")).strip()
-                    else VALUE_TEXT,
+                    unit=unit or None,
+                    value_type=VALUE_NUMBER if unit else VALUE_TEXT,
+                    number_format=fmt if unit else "auto",
+                    state_class="measurement" if is_price_unit(unit) else None,
                 ).as_dict()
                 entities.append(entity)
                 self._source[CONF_ENTITIES] = entities
                 self._pending_html_match = None
                 self._html_matches = []
                 self._search_text = ""
-                if user_input.get("add_another"):
+                if user_input.get("add_another") and len(entities) < MAX_READINGS:
                     return await self.async_step_scrape_search()
                 return await self.async_step_behaviour()
 
         default_name = self._source[CONF_SOURCE_NAME] if not entities else ""
         return self.async_show_form(
             step_id="scrape_value",
-            data_schema=vol.Schema(
-                {
-                    vol.Required("sensor_name", default=default_name): vol.All(
-                        str,
-                        vol.Strip,
-                        vol.Length(min=1, max=100),
-                    ),
-                    vol.Optional(CONF_UNIT): str,
-                    vol.Required("add_another", default=False): bool,
-                }
+            data_schema=self.add_suggested_values_to_schema(
+                vol.Schema(
+                    {
+                        vol.Required("sensor_name", default=default_name): vol.All(
+                            str,
+                            vol.Strip,
+                            vol.Length(min=1, max=100),
+                        ),
+                        vol.Optional(CONF_UNIT): str,
+                        vol.Optional("number_format", default=fmt): SelectSelector(
+                            SelectSelectorConfig(
+                                options=list(NUMBER_FORMATS), translation_key="number_format"
+                            )
+                        ),
+                        **(
+                            {vol.Required("add_another", default=False): bool}
+                            if len(entities) + 1 < MAX_READINGS
+                            else {}
+                        ),
+                    }
+                ),
+                user_input or {},
             ),
             errors=errors,
             description_placeholders={
@@ -425,7 +464,7 @@ class WebDataAssistantConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         """Configure refresh and failure behaviour."""
         if user_input is not None:
             self._source.update(user_input)
-            if self._source.get(CONF_FAILURE_MODE) != FAILURE_KEEP_LAST:
+            if self._source.get(CONF_FAILURE_MODE) == FAILURE_UNAVAILABLE:
                 self._source.pop(CONF_MAX_STALE_MINUTES, None)
             elif not self._source.get(CONF_MAX_STALE_MINUTES):
                 self._source.pop(CONF_MAX_STALE_MINUTES, None)
@@ -447,7 +486,7 @@ class WebDataAssistantConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                         default=DEFAULT_FAILURE_MODE,
                     ): SelectSelector(
                         SelectSelectorConfig(
-                            options=[FAILURE_UNAVAILABLE, FAILURE_KEEP_LAST],
+                            options=list(FAILURE_MODES),
                             translation_key="failure_mode",
                         )
                     ),
@@ -459,9 +498,9 @@ class WebDataAssistantConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         )
 
     @staticmethod
-    def _valid_reading(value: str, unit: str) -> bool:
+    def _valid_reading(value: str, unit: str, fmt: str) -> bool:
         try:
-            parse_number(value, unit.strip())
+            parse_number(value, unit, fmt)
         except ValueError:
             return False
         return True
@@ -496,19 +535,23 @@ class WebDataAssistantConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     def _friendly_json_name(display_path: str) -> str:
         """Turn a discovered JSON path into a friendly entity name."""
         leaf = display_path.rsplit(".", 1)[-1]
-        return leaf.replace("_", " ").replace("-", " ").strip().title() or "Web value"
+        name = leaf.replace("_", " ").replace("-", " ").strip().title()
+        return name[:MAX_READING_LENGTH].rstrip() or "Web value"
 
     @staticmethod
     def _unique_key(path: str, entities: list[dict[str, Any]]) -> str:
         """Create a stable unique entity key for the selected path."""
-        base = slugify(path.replace("/", "_")) or "root"
+        base = slugify(path.replace("/", "_"))[:MAX_READING_LENGTH] or "root"
         existing = {str(entity["key"]) for entity in entities}
         if base not in existing:
             return base
         index = 2
-        while f"{base}_{index}" in existing:
+        while True:
+            suffix = f"_{index}"
+            key = base[: MAX_READING_LENGTH - len(suffix)] + suffix
+            if key not in existing:
+                return key
             index += 1
-        return f"{base}_{index}"
 
     @staticmethod
     @callback
@@ -525,7 +568,7 @@ class WebDataAssistantOptionsFlow(config_entries.OptionsFlowWithReload):
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """Manage Web Data Assistant options."""
         if user_input is not None:
-            if user_input.get(CONF_FAILURE_MODE) != FAILURE_KEEP_LAST or not user_input.get(
+            if user_input.get(CONF_FAILURE_MODE) == FAILURE_UNAVAILABLE or not user_input.get(
                 CONF_MAX_STALE_MINUTES
             ):
                 # An explicit null overrides a limit inherited from entry.data.
@@ -556,7 +599,7 @@ class WebDataAssistantOptionsFlow(config_entries.OptionsFlowWithReload):
                 ),
                 vol.Required(CONF_FAILURE_MODE): SelectSelector(
                     SelectSelectorConfig(
-                        options=[FAILURE_UNAVAILABLE, FAILURE_KEEP_LAST],
+                        options=list(FAILURE_MODES),
                         translation_key="failure_mode",
                     )
                 ),

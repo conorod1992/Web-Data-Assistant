@@ -72,6 +72,8 @@ async def test_bad_reading_never_freezes_and_repairs_clear(hass):
         await entry.runtime_data.async_refresh()
         assert hass.states.get(eid).state == "unavailable"
         assert entry.runtime_data.last_update_success
+        assert not ir.async_get(hass).async_get_issue(DOMAIN, issue)
+        await entry.runtime_data.async_refresh()
         assert ir.async_get(hass).async_get_issue(DOMAIN, issue)
         fetch.return_value = response("1,234.5")
         await entry.runtime_data.async_refresh()
@@ -186,7 +188,7 @@ async def test_recipe_round_trip_excludes_transport_and_identity(hass, hass_ws_c
         assert exported["success"], exported
         recipe = exported["result"]
         assert "secret" not in str([recipe, cards, diagnostics])
-        assert recipe["entities"] == [TEMP]
+        assert recipe["entities"] == [dict(TEMP, number_format="decimal_dot")]
         assert not {"url", "entry_id", "verify_ssl", "headers", "payload"}.intersection(recipe)
         imported = await call(client, 3, "import_source", recipe=recipe)
         assert imported["success"], imported
@@ -374,7 +376,7 @@ async def test_offline_edits_cannot_bypass_configuration_checks(hass, hass_ws_cl
             **source(entities=[entity]),
         )
         assert not msg["success"], msg
-        assert entry.data["entities"] == [TEMP]
+        assert entry.data["entities"] == [dict(TEMP, number_format="decimal_dot")]
         fetch.assert_awaited_once()
 
 

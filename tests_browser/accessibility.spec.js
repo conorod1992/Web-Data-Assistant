@@ -78,8 +78,28 @@ for (const dark of [false, true]) {
     await root.getByRole("checkbox").first().check();
     await scan(page, "selected data reading");
     await button(root, "Continue").click();
-    await root.getByText("Reading options").click();
+    await root.getByText("Reading options", { exact: true }).click();
     await scan(page, "expanded reading options");
+    const type = field(root, "Value type");
+    await type.selectOption("binary");
+    await scan(page, "custom words for on and off");
+    await type.selectOption("date");
+    await scan(page, "date order");
+    await type.selectOption("timestamp");
+    await scan(page, "Unix time settings");
+    await root.evaluate((el) => {
+      el.hass = { ...el.hass, user: { id: "owner" }, connection: {} };
+    });
+    // Login changes clear drafts. Start a new one to test suspension.
+    await begin(root);
+    await field(root, "Website address").fill("https://example.test");
+    await root.evaluate((el) => {
+      const parent = el.parentNode;
+      el.remove();
+      parent.append(el);
+    });
+    await expect(button(root, "Continue setup")).toBeVisible();
+    await scan(page, "draft recovery");
   });
 
   test(

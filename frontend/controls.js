@@ -1,7 +1,15 @@
 import { html, nothing } from "lit";
 import { ifDefined } from "lit/directives/if-defined.js";
 import { repeat } from "lit/directives/repeat.js";
-import { classes, statistics, suggest } from "./metadata.js";
+import {
+  classes,
+  statistics,
+  suggest,
+  suggestedFormat,
+  numbersIn,
+  needsFormat,
+  numberExample,
+} from "./metadata.js";
 import { numericOp, operations, asEntity, setOperation } from "./draft.js";
 import { dayLink, httpAddress, rawHeaders, parseCurl } from "./request.js";
 
@@ -231,7 +239,7 @@ export function requestView(p, d) {
                   @click=${() => {
                     if (f.source_type !== value) {
                       if (
-                        d.selectedRows.length &&
+                        (d.selectedRows.length || d.hasPendingEdits) &&
                         !confirm("Change how to read this link? Your selected readings will be cleared.")
                       )
                         return;
@@ -309,8 +317,8 @@ export function behaviour(p, d) {
     <h2>Updates and connection problems</h2>
     <div class="grid">
       ${input("Update interval (minutes)", f.scan_interval, (v) => set("scan_interval", v), { type: "number", min: 1, max: 1440 })}
-      ${select("If the source cannot be reached", f.failure_mode, { unavailable: "Mark unavailable", keep_last: "Keep last value" }, (v) => set("failure_mode", v))}
-      ${f.failure_mode === "keep_last" ? input("Maximum age of retained value (minutes)", f.max_stale_minutes, (v) => set("max_stale_minutes", v), { type: "number", min: 1, max: 525600, placeholder: "No limit" }) : nothing}
+      ${select("When an update fails", f.failure_mode, { unavailable: "Mark unavailable", keep_last: "Keep the last value if the website is offline", keep_last_reading: "Keep the last value if the website or reading fails" }, (v) => set("failure_mode", v))}
+      ${f.failure_mode !== "unavailable" ? input("Maximum age of retained value (minutes)", f.max_stale_minutes, (v) => set("max_stale_minutes", v), { type: "number", min: 1, max: 525600, placeholder: "No limit" }) : nothing}
       ${d.guide ? nothing : select("Default handling if a state exceeds 255 characters", f.long_text_policy, policies, (v) => set("long_text_policy", v))}
     </div>
   </section>`;
@@ -332,18 +340,24 @@ export function settings(p, row, kind = "json") {
   const type = row.value_type;
   const set = (k, v) => {
     row[k] = v;
+    if (k === "unit") row.pence = false;
     row.configured = true;
     if (k === "unit" && v.trim() && row.value_type === "text") {
       row.value_type = "number";
       row.device_class = row.state_class = "auto";
     }
     if (k === "value_type") {
-      if (v !== "number") row.unit = "";
+      if (v !== "number") {
+        row.unit = "";
+        row.pence = false;
+      }
       row.device_class = row.state_class = "auto";
     }
     p.touch();
   };
   const hint = suggest(row);
+  const format = row.number_format || suggestedFormat(row);
+  const occurrences = numbersIn(row.sample?.preview);
   const types = {
     text: "Text",
     number: "Number",
@@ -372,13 +386,80 @@ export function settings(p, row, kind = "json") {
     ${
       type === "number"
         ? html`
-            ${select("Number format", row.number_format || "auto", { auto: "Automatic", decimal_dot: "Decimal point · 1,234.56", decimal_comma: "Decimal comma · 1.234,56" }, (v) => set("number_format", v))}
+            ${
+              row.operation === "count"
+                ? nothing
+                : html`
+                    ${select("Number format", format, { auto: "Automatic", decimal_dot: "Decimal point · 1,234.56", decimal_comma: "Decimal comma · 1.234,56" }, (v) => set("number_format", v))}
+                    ${select(
+                      "Read number from",
+                      row.number_index == null ? "whole" : String(row.number_index),
+                      {
+                        whole: "Entire value",
+                        ...Object.fromEntries(
+                          Array.from(
+                            {
+                              length: Math.min(
+                                100,
+                                Math.max(1, occurrences.length, (row.number_index ?? 0) + 1),
+                              ),
+                            },
+                            (_, i) => [
+                              String(i),
+                              "Number " + (i + 1) + (occurrences[i] ? " · " + occurrences[i] : " in text"),
+                            ],
+                          ),
+                        ),
+                      },
+                      (v) => {
+                        row.number_index = v === "whole" ? null : Number(v);
+                        set("number_format", suggestedFormat(row));
+                      },
+                    )}
+                    ${select("Decimal places", row.decimals == null ? "" : String(row.decimals), { "": "Keep original precision", ...Object.fromEntries(Array.from({ length: 13 }, (_, i) => [i, String(i)])) }, (v) => set("decimals", v))}
+                    ${
+                      row.pence || ["p", "p/kWh"].includes(row.unit)
+                        ? check("Convert pence to pounds", row.pence, (v) => {
+                            row.unit = (v ? "GBP" : "p") + (row.unit.endsWith("/kWh") ? "/kWh" : "");
+                            set("pence", v);
+                          })
+                        : nothing
+                    }
+                  `
+            }
             ${select("What does this reading represent?", row.device_class || "auto", suggestions(devices, hint.deviceClass), (v) => set("device_class", v))}
             ${select("History and statistics", row.state_class || "auto", suggestions(statistics, hint.stateClass), (v) => set("state_class", v))}
           `
         : nothing
     }
     ${type === "binary" ? select("Binary sensor type", row.device_class === "auto" ? "none" : row.device_class || "none", binary, (v) => set("device_class", v)) : nothing}
+    ${
+      type === "binary" || type === "boolean"
+        ? html`<div class="stack">
+            ${select("Match words by", row.word_match || "exact", { exact: "Exactly matches", prefix: "Starts with a whole word", literal_prefix: "Starts with any text", contains: "Contains whole words" }, (v) => set("word_match", v))}
+            ${check("Use only my words", row.custom_words_only, (v) => set("custom_words_only", v))}
+            <small>${row.custom_words_only
+              ? "Enter at least one phrase for each state, one per line. Standard words are ignored."
+              : "Open, yes and on already work, as do closed, no and off. Add other labels exactly as they appear, one per line. Capitalisation doesn’t matter."}</small>
+            ${["on", "off"].map((side) => {
+              const key = side + "_words";
+              const label = "Other words for " + side;
+              return html`<label class="field"
+                >${label}<textarea
+                  rows="2"
+                  .value=${(row[key] || []).join("\n")}
+                  aria-label=${label}
+                  placeholder=${side === "on" ? "Open now" : "Back later"}
+                  @input=${(e) => set(key, e.target.value.split("\n"))}
+                ></textarea>
+              </label>`;
+            })}
+          </div>`
+        : nothing
+    }
+    ${type === "date" ? select("Date order", row.date_format || "iso", { iso: "Year first · 2026-12-29", day_first: "Day first · 29/12/2026", month_first: "Month first · 12/29/2026" }, (v) => set("date_format", v)) : nothing}
+    ${type === "timestamp" ? select("Time format", row.time_format || "auto", { auto: "Automatic", unix: "Unix seconds", unix_ms: "Unix milliseconds" }, (v) => set("time_format", v)) : nothing}
+    ${type === "timestamp" ? select("Repeated hour when clocks change", row.repeated_hour || "first", { first: "First occurrence", second: "Second occurrence", reject: "Require an offset" }, (v) => set("repeated_hour", v)) : nothing}
     ${type === "text" ? select("Long text handling", row.long_text_policy || "", { "": "Source default", ...policies }, (v) => set("long_text_policy", v)) : nothing}
   `;
   return html`<div class="grid">
@@ -427,8 +508,31 @@ export function settings(p, row, kind = "json") {
           </p>`
         : nothing
     }
-    ${type === "timestamp" ? html`<small>Use an ISO timestamp with a time zone, such as 2026-12-29T14:30:00Z.</small>` : nothing}
-    ${type === "date" ? html`<small>Use a date such as 2026-12-29.</small>` : nothing}
+    ${p.draft.legacyTemperature(row) ? html`<p class="hint">This older reading has no temperature unit. Enter °C, °F or K to enable temperature conversion. You can still save changes to the rest of the source.</p>` : nothing}
+    ${type === "number" && !row.unit && !hint.deviceClass && hint.stateClass === "measurement" ? html`<p class="hint">Add the currency or rate shown by the service, for example GBP or EUR/kWh.</p>` : nothing}
+    ${
+      type === "number" &&
+      row.operation !== "count" &&
+      row.sample &&
+      !row.sample.stored &&
+      !["int", "float", "NoneType"].includes(row.sample.value_type)
+        ? html`<small class="number-hint"
+            >${format === "auto" ? "Check the website’s format before saving." : format === "decimal_dot" ? "Using a decimal point, as in 1,234.56." : "Using a decimal comma, as in 1.234,56."}
+            ${guide && format !== "auto" ? "Change this in Reading options." : ""}</small
+          >`
+        : nothing
+    }
+    ${
+      needsFormat(row)
+        ? html`<div class="stack">
+            ${select("How does the website display larger numbers?", "", { "": "Choose the closest example", decimal_dot: "1,234.56 or 1 234.56", decimal_comma: "1.234,56 or 1 234,56" }, (v) => set("number_format", v))}
+            <small>Your display format looks like ${numberExample(p.hass.locale)}.</small>
+          </div>`
+        : nothing
+    }
+    ${type === "text" && occurrences.length > 0 ? html`<small>To use a number in this text, choose Number and select it under Read number from.</small>` : nothing}
+    ${type === "timestamp" ? html`<small>Automatic recognises RSS and ISO dates with times and 10 or 13 digit Unix timestamps. A time without an offset uses the Home Assistant time zone.</small>` : nothing}
+    ${type === "date" ? html`<small>Written dates like 29 December 2026 work with Year first. For dates like 03/04/2026, choose the order used on the website.</small>` : nothing}
     ${
       row.sample?.preview !== undefined &&
       !row.sample.stored &&

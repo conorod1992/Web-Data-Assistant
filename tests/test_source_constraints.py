@@ -12,6 +12,10 @@ from custom_components.web_data_assistant.source import check_config, source_dat
     ("kind", "fields", "error"),
     [
         ("json", {"attribute": "href"}, "HTML fields"),
+        ("json", {"path": "/x", "on_words": ["Available"]}, "Custom words"),
+        ("json", {"path": "/x", "value_type": "binary", "off_words": ["OPEN"]}, "different"),
+        ("json", {"path": "/x", "time_format": "unix"}, "timestamp format"),
+        ("json", {"path": "/x", "date_format": "month_first"}, "date order"),
         ("json", {"embedded_path": ""}, "HTML fields"),
         ("json", {"expected_match_count": 1}, "match-count"),
         ("json", {"attributes": {"x": "/x"}, "value_type": "json"}, "JSON state path"),

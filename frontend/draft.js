@@ -1,4 +1,4 @@
-import { resolved } from "./metadata.js";
+import { normalizeUnit, resolved, suggestedFormat, needsFormat, numbersIn } from "./metadata.js";
 import { request } from "./request.js";
 
 export const slug = (s) =>
@@ -41,20 +41,50 @@ export function setOperation(row, operation) {
     row.unit = "";
     row.device_class = row.state_class = operation === "count" ? "none" : "auto";
   }
+  if (operation === "count") {
+    row.number_index = row.decimals = null;
+    row.pence = false;
+    row.number_format = "auto";
+  }
   row.value_type = "number";
+}
+
+function sameLocation(item, row) {
+  return (
+    item.selector === row.selector &&
+    item.path === row.path &&
+    Number(item.index || 0) === Number(row.index || 0) &&
+    item.operation === row.operation &&
+    !!item.include_hidden === !!row.include_hidden &&
+    (item.attribute || "") === (row.attribute || "") &&
+    item.embedded_path === row.embedded_path &&
+    (item.filter_path ?? null) === (row.filter_path ?? null) &&
+    (item.filter_value ?? "") === (row.filter_value ?? "") &&
+    (row.operation === "count" || (item.item_path ?? "") === (row.item_path ?? ""))
+  );
+}
+
+const occurrence = (row) => (row.value_type === "number" ? row.number_index ?? null : null);
+
+export function sameReading(item, row) {
+  return sameLocation(item, row) && occurrence(item) === occurrence(row);
 }
 
 const title = (text) =>
   text
     .replaceAll("_", " ")
     .replaceAll("-", " ")
-    .replace(/^./, (c) => c.toUpperCase());
+    .replace(/^./, (c) => c.toUpperCase())
+    .slice(0, 150)
+    .trim() || "Reading";
 
 function known(entity) {
   return {
     ...entity,
+    number_format: entity.number_format || "auto",
     value_type:
-      entity.unit && (!entity.value_type || entity.value_type === "text")
+      (entity.unit || entity.device_class === "temperature") &&
+      (!entity.value_type || entity.value_type === "text")
         ? "number"
         : entity.value_type || "text",
     device_class: entity.device_class || "none",
@@ -77,6 +107,7 @@ export function asEntity(row) {
     if (row.expected_match_count != null) item.expected_match_count = Number(row.expected_match_count);
   }
   if (row.operation) {
+    if (row.include_hidden && row.selector && !row.attribute && row.embedded_path == null) item.include_hidden = true;
     if (row.filter_path != null) {
       item.filter_path = row.filter_path;
       item.filter_value = row.filter_value ?? "";
@@ -84,8 +115,12 @@ export function asEntity(row) {
     if (row.item_path && row.operation !== "count") item.item_path = row.item_path;
   }
   if (value_type === "number") {
-    if (row.unit?.trim()) item.unit = row.unit.trim();
-    if (row.number_format && row.number_format !== "auto") item.number_format = row.number_format;
+    if (row.unit?.trim()) item.unit = normalizeUnit(row.unit);
+    const format = row.number_format || suggestedFormat(row);
+    if (format !== "auto") item.number_format = format;
+    if (row.number_index != null) item.number_index = Number(row.number_index);
+    if (row.decimals != null && row.decimals !== "") item.decimals = Number(row.decimals);
+    if (row.pence) item.pence = true;
     Object.assign(item, resolved(row));
   } else if (
     value_type === "binary" &&
@@ -94,6 +129,20 @@ export function asEntity(row) {
   ) {
     item.device_class = row.device_class;
   }
+  if (value_type === "binary" || value_type === "boolean") {
+    if (row.custom_words_only) item.custom_words_only = true;
+    if (row.word_match && row.word_match !== "exact") item.word_match = row.word_match;
+    for (const key of ["on_words", "off_words"]) {
+      const words = (row[key] || []).map((s) => s.trim()).filter(Boolean);
+      if (words.length) item[key] = words;
+    }
+  }
+  if (value_type === "date" && row.date_format && row.date_format !== "iso")
+    item.date_format = row.date_format;
+  if (value_type === "timestamp" && row.time_format && row.time_format !== "auto")
+    item.time_format = row.time_format;
+  if (value_type === "timestamp" && row.repeated_hour && row.repeated_hour !== "first")
+    item.repeated_hour = row.repeated_hour;
   return item;
 }
 
@@ -103,6 +152,7 @@ export class Draft {
   constructor(mode = "create", config = {}, issue = null) {
     this.mode = mode;
     this.target = ["edit", "repair"].includes(mode) ? config.entry_id : null;
+    this.baseRevision = config.base_revision;
     if (["edit", "repair"].includes(mode) && !this.target) throw Error("Source identifier missing.");
     this.issue = issue;
     this.original = structuredClone(config.entities || []);
@@ -124,6 +174,7 @@ export class Draft {
       long_text_policy: config.long_text_policy || "truncate",
     };
     this.seq = 0;
+    this.revision = 0;
     this.resetResults();
     if (mode !== "repair") this.loadStored();
     this.initial = this.snapshot();
@@ -134,8 +185,14 @@ export class Draft {
     return JSON.stringify([this.form, this.entities()]);
   }
 
+  get hasPendingEdits() {
+    const row = this.pendingPage;
+    return !this.guide && this.mode !== "repair" && (row?.configured || row?.operation || row?.flexible);
+  }
+
   resetResults() {
     this.seq++;
+    this.revision++;
     this.loading = false;
     this.discovering = false;
     this.error = this.status = this.saveError = this.filter = this.search = this.requestError = "";
@@ -327,12 +384,37 @@ export class Draft {
     return [asEntity(row), ...result];
   }
 
+  legacyTemperature(row) {
+    return (
+      this.target &&
+      row.device_class === "temperature" &&
+      !row.unit &&
+      this.original.some((old) => old.key === row.key && old.device_class === "temperature" && !old.unit)
+    );
+  }
+
+  alreadyAdded(location, preview) {
+    if (!this.append) return false;
+    const existing = this.original.filter((item) => sameLocation(item, location));
+    if (!existing.length) return false;
+    const numbers = numbersIn(preview);
+    return numbers.length < 2 || numbers.every((_, i) => existing.some((item) => occurrence(item) === i));
+  }
+
   validationError() {
     if (this.jsonMode !== "values") {
       const names = this.fields.filter((f) => f !== this.stateRow).map((f) => f.attributeName.trim());
       if (names.length > 250) return "Choose at most 250 attributes.";
       if (names.some((k) => !k) || new Set(names).size !== names.length)
         return "Each attribute needs a different, non-empty name.";
+    }
+    for (const row of this.selectedRows) {
+      // Attributes are copied as-is. Only the state has conversion controls.
+      if (this.jsonMode !== "values" && row !== this.stateRow && this.fields.includes(row)) continue;
+      if (this.append && this.original.some((item) => sameReading(item, row)))
+        return row.name + " is already added. Choose Number and a different number under Reading options.";
+      if (!this.guide?.example && needsFormat(row) && !this.original.some((old) => old.key === row.key))
+        return row.name + " · Choose how this website displays larger numbers.";
     }
     const entities = this.entities();
     if (entities.length + (this.append ? this.original.length : 0) > 100)
@@ -348,8 +430,9 @@ export class Draft {
         (!Number.isSafeInteger(e.expected_match_count) || e.expected_match_count <= e.index)
       )
         return "Expected matches must be a whole number greater than the match index.";
-      if (e.device_class === "temperature" && !["°C", "°F", "K"].includes(e.unit))
-        return "Choose °C, °F or K for temperature.";
+      if (e.device_class === "temperature" && !["°C", "°F", "K"].includes(e.unit)) {
+        if (!this.legacyTemperature(e)) return e.name + " · Choose °C, °F or K for temperature.";
+      }
       if (e.selector && (!Number.isInteger(e.index) || e.index < 0))
         return "Choose a non-negative match index.";
     }
@@ -363,6 +446,7 @@ export class Draft {
         entry_id: this.target,
         entity_key: this.issue.key,
       };
+      if (this.baseRevision) msg.base_revision = this.baseRevision;
       if (this.form.source_type === "json") msg.path = this.replacement;
       else {
         const { selector, index, expected_match_count } = this.pendingPage;
@@ -383,10 +467,11 @@ export class Draft {
       long_text_policy: form.long_text_policy,
       entities: this.append ? [...this.original, ...this.entities()] : this.entities(),
     };
-    if (form.failure_mode === "keep_last" && form.max_stale_minutes)
+    if (form.failure_mode !== "unavailable" && form.max_stale_minutes)
       msg.max_stale_minutes = Number(form.max_stale_minutes);
     if (editing) {
       msg.entry_id = this.target;
+      if (this.baseRevision) msg.base_revision = this.baseRevision;
       if (this.unverified) msg.save_unverified = true;
     }
     return msg;

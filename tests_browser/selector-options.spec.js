@@ -30,7 +30,7 @@ async function mount(page, { existing = false } = {}) {
   });
   await page.goto("https://wda.test/");
   await page.evaluate(async ({ fixture, existingSource }) => {
-    await import("/web_data_assistant/frontend/web-data-assistant-panel-entry.js");
+    await import("/web_data_assistant/frontend/web-data-assistant-panel.js?v=test");
     window.__messages = [];
     window.__testFailure = false;
     window.__delayTest = false;
@@ -113,9 +113,10 @@ test("advanced alternative preserves name and unit and sends exact locator and g
   await expect(panel.getByLabel("New sensor name", { exact: true })).toHaveValue("Temperature");
   await expect(panel.getByLabel("New sensor unit (optional)", { exact: true })).toHaveValue("°C");
   await expect(picker).toContainText("Match 17 of 17 (index 16)");
+  await panel.getByLabel("Number format",{exact:true}).selectOption("decimal_dot");
   await panel.getByRole("button", { name: "Add sensor", exact: true }).click();
   await panel.getByRole("button", { name: "Create in Home Assistant", exact: true }).click();
-  expect((await lastMessage(page, "create_source")).entities[0]).toEqual({ key: "temperature", name: "Temperature", selector: "a", index: 16, value_type: "number", device_class: "temperature", state_class: "measurement", unit: "°C", expected_match_count: 17 });
+  expect((await lastMessage(page, "create_source")).entities[0]).toEqual({ key: "temperature", name: "Temperature", selector: "a", index: 16, value_type: "number", device_class: "temperature", state_class: "measurement", unit: "°C", number_format: "decimal_dot", expected_match_count: 17 });
   expect(errors).toEqual([]);
 });
 

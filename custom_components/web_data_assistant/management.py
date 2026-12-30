@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from dataclasses import replace
 from functools import wraps
 from typing import Any
 
@@ -11,6 +12,7 @@ from homeassistant.components import websocket_api
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
+from homeassistant.util import dt as dt_util
 
 from .client import WebDataError
 from .const import (
@@ -30,6 +32,7 @@ from .const import (
     CONF_SOURCE_NAME,
     CONF_SOURCE_TYPE,
     CONF_URL,
+    CONF_VALUE_TYPE,
     CONF_VERIFY_SSL,
     DATA_MANAGEMENT_REGISTERED,
     DEFAULT_FAILURE_MODE,
@@ -37,9 +40,13 @@ from .const import (
     DEFAULT_SCAN_INTERVAL_MINUTES,
     DEFAULT_VERIFY_SSL,
     DOMAIN,
+    FAILURE_MODES,
+    MAX_READINGS,
     MAX_RESPONSE_BYTES,
     METHOD_GET,
     SOURCE_JSON,
+    VALUE_NUMBER,
+    VALUE_TEXT,
 )
 from .coordinator import WebDataCoordinator
 from .models import WebDataEntityConfig
@@ -47,6 +54,7 @@ from .source import (
     ENTITY_SCHEMA,
     SOURCE_FIELDS,
     check_config,
+    fetch_kwargs,
     non_empty_text,
     source_data,
     verify_sample,
@@ -190,6 +198,7 @@ def _entry_snapshot(hass: HomeAssistant, entry: ConfigEntry) -> dict[str, Any]:
                         "key": str(key),
                         "name": str(entity.get("name") or key),
                         "error": str(error),
+                        "code": coordinator.data.error_codes[key],
                         "target": target,
                         "repairable": repairable,
                     }
@@ -235,8 +244,13 @@ def _entry_snapshot(hass: HomeAssistant, entry: ConfigEntry) -> dict[str, Any]:
         "extraction_error_count": extraction_error_count,
         "extraction_issues": extraction_issues,
         "last_successful_update": last_successful_update,
+        "retry_at": coordinator.retry_at.isoformat()
+        if coordinator and coordinator.retry_at
+        else None,
         "last_checked": (
-            coordinator.last_checked.isoformat() if coordinator and coordinator.last_checked else None
+            coordinator.last_checked.isoformat()
+            if coordinator and coordinator.last_checked
+            else None
         ),
     }
 
@@ -245,7 +259,8 @@ def _editable_source(entry: ConfigEntry) -> dict[str, Any]:
     """Return the full stored source config for an explicit admin edit action."""
     return {
         "entry_id": entry.entry_id,
-        "source_name": entry.data.get(CONF_SOURCE_NAME, entry.title),
+        "base_revision": entry.modified_at.isoformat(),
+        "source_name": entry.title,
         "source_type": entry.data.get(CONF_SOURCE_TYPE),
         "url": entry.data.get(CONF_URL, ""),
         "method": entry.data.get(CONF_METHOD, METHOD_GET),
@@ -273,11 +288,85 @@ def _editable_source(entry: ConfigEntry) -> dict[str, Any]:
     }
 
 
-async def _validate_update(hass: HomeAssistant, msg: dict[str, Any]) -> None:
-    """Always validate the definition. Allow explicit offline edits only."""
+def _source_changed(
+    hass: HomeAssistant,
+    entry: ConfigEntry,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> bool:
+    """Do not apply a resumed edit over another tab's changes or HA options."""
+    # Older clients omit the revision. Still protect them from a change that
+    # takes place while the remote server is responding.
+    revision = entry.modified_at.isoformat()
+    base = msg.setdefault("base_revision", revision)
+    if base != revision and entry.state == ConfigEntryState.LOADED:
+        # Only bridge contiguous learning writes. Renames, HA options and
+        # other editors always break this chain, including during validation.
+        updates = entry.runtime_data.format_updates
+        learned = set()
+        seen = set()
+        while base in updates and base != revision and base not in seen:
+            seen.add(base)
+            base, keys = updates[base]
+            learned.update(keys)
+        if base == revision and msg.get(CONF_URL) == entry.data.get(CONF_URL):
+            stored = {
+                e.key: e for e in map(WebDataEntityConfig.from_dict, entry.data[CONF_ENTITIES])
+            }
+            for row in msg[CONF_ENTITIES]:
+                if row["key"] in learned and row.get("number_format", "auto") == "auto":
+                    current = WebDataEntityConfig.from_dict(row)
+                    previous = stored[current.key]
+                    if (
+                        replace(current, name=previous.name, number_format=previous.number_format)
+                        == previous
+                    ):
+                        row["number_format"] = previous.number_format
+    if hass.config_entries.async_get_entry(entry.entry_id) is not entry or base != revision:
+        connection.send_error(
+            msg["id"],
+            "source_changed",
+            "This source changed while you were editing. Reopen it from Sources to see the latest settings.",
+        )
+        return True
+    return False
+
+
+async def _validate_update(hass: HomeAssistant, entry: ConfigEntry, msg: dict[str, Any]) -> None:
+    """Check all settings, then verify only readings affected by the edit."""
     await check_config(hass, msg)
+    old = entry.data
+    stored = {e.key: e for e in map(WebDataEntityConfig.from_dict, old[CONF_ENTITIES])}
+    changed = []
+    for i, row in enumerate(msg[CONF_ENTITIES]):
+        current = WebDataEntityConfig.from_dict(row)
+        previous = stored.get(current.key)
+        if current == previous:
+            continue
+        # The editor presents old text-with-unit readings as numbers. Preserve
+        # their restore type when that is the only difference, even offline.
+        if (
+            previous is not None
+            and previous.value_type == VALUE_TEXT
+            and previous.unit
+            and replace(previous, value_type=VALUE_NUMBER) == current
+        ):
+            msg[CONF_ENTITIES][i] = {**row, CONF_VALUE_TYPE: VALUE_TEXT}
+        else:
+            changed.append(i)
     if not msg.get("save_unverified"):
-        await verify_sample(hass, msg)
+        if (
+            msg[CONF_URL] != old[CONF_URL]
+            or msg[CONF_SOURCE_TYPE] != old[CONF_SOURCE_TYPE]
+            or fetch_kwargs(msg) != fetch_kwargs(old)
+        ):
+            await verify_sample(hass, msg)
+            return
+        if changed:
+            subset = {**msg, CONF_ENTITIES: [msg[CONF_ENTITIES][i] for i in changed]}
+            await verify_sample(hass, subset)
+            for i, row in zip(changed, subset[CONF_ENTITIES], strict=True):
+                msg[CONF_ENTITIES][i] = row
 
 
 @websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/list_sources"})
@@ -321,6 +410,7 @@ async def websocket_get_source(
     {
         vol.Required("type"): f"{DOMAIN}/update_source",
         vol.Required("entry_id"): str,
+        vol.Optional("base_revision"): str,
         vol.Optional("save_unverified", default=False): bool,
         **SOURCE_FIELDS,
     }
@@ -339,10 +429,15 @@ async def websocket_update_source(
         connection.send_error(msg["id"], "not_found", "Source was not found")
         return
 
+    if _source_changed(hass, entry, connection, msg):
+        return
     try:
-        await _validate_update(hass, msg)
+        await _validate_update(hass, entry, msg)
     except (WebDataError, KeyError, TypeError, ValueError) as err:
-        connection.send_error(msg["id"], "validation_failed", str(err))
+        connection.send_error(msg["id"], getattr(err, "code", "validation_failed"), str(err))
+        return
+
+    if _source_changed(hass, entry, connection, msg):
         return
 
     def identities(items):
@@ -385,17 +480,19 @@ async def _validate_replacement_entity(
     hass: HomeAssistant,
     entry: ConfigEntry,
     entity: dict[str, Any],
-) -> None:
+) -> dict[str, Any]:
     """Validate one replacement without requiring sibling entities to work."""
-    draft = {**entry.data, CONF_ENTITIES: [entity]}
+    draft = {**entry.data, "entry_id": entry.entry_id, CONF_ENTITIES: [entity]}
     await check_config(hass, draft)
     await verify_sample(hass, draft)
+    return draft[CONF_ENTITIES][0]
 
 
 @websocket_api.websocket_command(
     {
         vol.Required("type"): f"{DOMAIN}/repair_entity",
         vol.Required("entry_id"): str,
+        vol.Optional("base_revision"): str,
         vol.Required("entity_key"): str,
         vol.Optional(CONF_PATH): vol.All(str, vol.Length(max=2000)),
         vol.Optional("selector"): vol.All(str, vol.Length(max=2000)),
@@ -419,6 +516,8 @@ async def websocket_repair_entity(
         connection.send_error(msg["id"], "not_found", "Source was not found")
         return
 
+    if _source_changed(hass, entry, connection, msg):
+        return
     entities = [dict(entity) for entity in entry.data.get(CONF_ENTITIES, [])]
     entity_index = next(
         (
@@ -477,12 +576,16 @@ async def websocket_repair_entity(
             replacement["expected_match_count"] = msg["expected_match_count"]
 
     try:
-        await _validate_replacement_entity(hass, entry, replacement)
+        replacement = await _validate_replacement_entity(hass, entry, replacement)
     except (WebDataError, KeyError, TypeError, ValueError) as err:
         connection.send_error(msg["id"], "validation_failed", str(err))
         return
 
+    if _source_changed(hass, entry, connection, msg):
+        return
     new_data = dict(entry.data)
+    # Other readings may have learned their number format during verification.
+    entities = list(entry.data[CONF_ENTITIES])
     entities[entity_index] = replacement
     new_data[CONF_ENTITIES] = entities
     if error := await _apply_change(hass, entry, data=new_data):
@@ -527,6 +630,13 @@ async def websocket_refresh_source(
         return
 
     coordinator: WebDataCoordinator = entry.runtime_data
+    if coordinator.retry_at:
+        if coordinator.manual_retry_at and coordinator.manual_retry_at > dt_util.utcnow():
+            connection.send_error(
+                msg["id"], "retry_later", "Please wait 30 seconds before trying again."
+            )
+            return
+        coordinator.retry_at = None
     # A user action needs a completed sample. async_request_refresh may only
     # enqueue one and return the previous snapshot during the cooldown.
     await coordinator.async_refresh()
@@ -564,11 +674,11 @@ _RECIPE = vol.Schema(
         vol.Required("version"): 1,
         vol.Required(CONF_SOURCE_NAME): vol.All(str, non_empty_text, vol.Length(max=100)),
         vol.Required(CONF_SOURCE_TYPE): vol.In(["json", "scrape"]),
-        vol.Required(CONF_ENTITIES): vol.All([ENTITY_SCHEMA], vol.Length(min=1, max=100)),
+        vol.Required(CONF_ENTITIES): vol.All([ENTITY_SCHEMA], vol.Length(min=1, max=MAX_READINGS)),
         vol.Required(CONF_METHOD): vol.In(["GET", "POST"]),
         vol.Required("body_format"): vol.In(BODY_FORMATS),
         vol.Required(CONF_SCAN_INTERVAL): vol.All(int, vol.Range(min=1, max=1440)),
-        vol.Required(CONF_FAILURE_MODE): vol.In(["keep_last", "unavailable"]),
+        vol.Required(CONF_FAILURE_MODE): vol.In(FAILURE_MODES),
         vol.Required(CONF_LONG_TEXT_POLICY): vol.In(["truncate", "attribute_only", "unavailable"]),
         vol.Required(CONF_MAX_STALE_MINUTES): vol.Any(
             None, vol.All(int, vol.Range(min=1, max=525600))

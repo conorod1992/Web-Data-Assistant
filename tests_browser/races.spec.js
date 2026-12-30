@@ -18,6 +18,92 @@ async function release(page, cmd, result, failed = false) {
   );
 }
 
+test("failed or empty searches cannot discard a pending page sensor", async ({ page }) => {
+  const panel = await mount(page, { replies: { search_html: { fail: true, message: "Offline" } } });
+  await start(panel);
+  await button(panel, "Web page").click();
+  await button(panel, "Look for hidden data").click();
+  await field(panel, "New sensor name").fill("Offer");
+  await field(panel, "New sensor unit (optional)").fill("GBP");
+  await field(panel, "Current text or value").fill("Another value");
+  await button(panel, "Find matches").click();
+  await expect(panel.getByRole("alert")).toContainText("Offline");
+  await expect(field(panel, "New sensor name")).toHaveValue("Offer");
+  await page.evaluate(() => (window.replies.search_html = { matches: [] }));
+  await button(panel, "Find matches").click();
+  await expect(panel.getByText(/That text was not found/)).toBeVisible();
+  await button(panel, "Create in Home Assistant").click();
+  const [submitted] = await calls(page, "create_source");
+  expect(submitted.entities[0]).toMatchObject({ name: "Offer", unit: "GBP", embedded_path: "/price" });
+});
+
+test("changing search text cancels an outstanding match without selecting the old value", async ({ page }) => {
+  const panel = await mount(page, { replies: { search_html: delay } });
+  await start(panel);
+  await button(panel, "Web page").click();
+  await field(panel, "Current text or value").fill("Old");
+  await button(panel, "Find matches").click();
+  await field(panel, "Current text or value").fill("New");
+  await release(page, "search_html", { matches: [{ selector: "p", text: "Old" }] });
+  await expect(button(panel, "Find matches")).toBeEnabled();
+  await expect(field(panel, "New sensor name")).toHaveCount(0);
+});
+
+test("a named page reading is protected when replacing a match or changing source type", async ({ page }) => {
+  const panel = await mount(page);
+  await start(panel);
+  await button(panel, "Web page").click();
+  await field(panel, "Current text or value").fill("price");
+  await button(panel, "Find matches").click();
+  await panel.locator(".match").first().click();
+  const name = field(panel, "New sensor name");
+  await name.fill("Offer");
+  await panel.locator(".match").first().click();
+  await expect(name).toHaveValue("Offer");
+  const prompts = [];
+  page.on("dialog", async (dialog) => {
+    prompts.push(dialog.message());
+    if (prompts.length === 3) await dialog.accept();
+    else await dialog.dismiss();
+  });
+  await button(panel, "Data link (JSON / API)").click();
+  await expect(name).toHaveValue("Offer");
+  await field(panel, "Website address").fill("https://example.test/moved");
+  await expect(panel.locator(".match")).toHaveCount(0);
+  await button(panel, "Look for hidden data").click();
+  await expect(panel.getByText(/connection changed/)).toBeVisible();
+  await expect(name).toHaveValue("Offer");
+  await panel.locator(".match").click();
+  await expect(name).toHaveValue("Offer");
+  await panel.locator(".match").click();
+  await expect(name).toHaveValue("");
+  expect(prompts).toHaveLength(3);
+  await expect(panel.getByText(/connection changed/)).toHaveCount(0);
+  await name.fill("Replacement");
+  await button(panel, "Create in Home Assistant").click();
+  expect((await calls(page, "create_source"))[0].entities).toMatchObject([
+    { name: "Replacement", embedded_path: "/price" },
+  ]);
+});
+
+test("a delayed test cannot verify the editor after switching source types", async ({ page }) => {
+  const panel = await mount(page, {
+    replies: {
+      test_source: delay,
+      preview_json: { values: [{ path: "/city", preview: "Dublin", value_type: "str" }] },
+    },
+  });
+  await start(panel);
+  await button(panel, "Show readings").click();
+  await panel.locator(".json-check").check();
+  await button(panel, "Test readings").click();
+  page.once("dialog", (dialog) => dialog.accept());
+  await button(panel, "Web page").click();
+  await release(page, "test_source", { values: { x: "old" }, errors: {} });
+  await expect(button(panel, "Find matches")).toBeVisible();
+  await expect(panel.getByText(/Readings verified/)).toHaveCount(0);
+});
+
 test("edit refuses a stale identifier and recovers after a failed lookup", async ({ page }) => {
   const panel = await mount(page, { replies: { get_source: { entry_id: "different" } } });
   const edit = button(firstCard(panel), "Edit");

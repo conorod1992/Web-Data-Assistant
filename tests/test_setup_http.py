@@ -8,11 +8,14 @@ from homeassistant.setup import async_setup_component
 
 from custom_components.web_data_assistant.client import (
     WebDataConnectionError,
+    WebDataRedirectAuthError,
+    WebDataRedirectError,
     WebDataResponseError,
 )
 from custom_components.web_data_assistant.config_flow import WebDataAssistantConfigFlow
 from custom_components.web_data_assistant.const import DOMAIN
 from custom_components.web_data_assistant.models import FetchResponse
+from custom_components.web_data_assistant.source import SOURCE_FIELDS
 
 URL = "https://example.test/reading"
 FETCH = "custom_components.web_data_assistant.client.WebDataClient.async_fetch"
@@ -73,10 +76,18 @@ async def test_full_document_retries_and_posts_headers(hass, submit):
             (401, "unauthorized"),
             (403, "forbidden"),
             (404, "not_found"),
+            (429, "rate_limited"),
             (500, "cannot_connect"),
         ]:
             fetch.side_effect = WebDataConnectionError("private", status=status)
-            await submit("connection", data, errors={"base": error})
+            retry = await submit("connection", data, errors={"base": error})
+            shown = {f["name"]: f["description"]["suggested_value"] for f in retry["data_schema"]}
+            assert shown == {**data, "verify_ssl": True}
+
+        fetch.side_effect = WebDataRedirectAuthError("private", status=401)
+        await submit("connection", data, errors={"base": "redirect_auth"})
+        fetch.side_effect = WebDataRedirectError("blocked")
+        await submit("connection", data, errors={"base": "unsafe_redirect"})
         fetch.side_effect = WebDataResponseError("invalid JSON")
         await submit("connection", data, errors={"base": "cannot_connect"})
         fetch.side_effect = None
@@ -98,6 +109,24 @@ async def test_full_document_retries_and_posts_headers(hass, submit):
     assert "max_stale_minutes" not in entry.data
     assert "connection_options" not in entry.data
     assert entry.data["payload"] == '{"q":1}'
+
+
+async def test_choose_format_once_for_prices_and_keep_readings(hass, submit):
+    await submit("source", {"source_name": "Store"})
+    with patch(FETCH, return_value=FetchResponse(200, "text/html", "<p>£1,049</p>")):
+        await submit("scrape_search", {"url": URL})
+        step = await submit("scrape_value", {"search_text": "£1,049"})
+        fmt = next(f for f in step["data_schema"] if f["name"] == "number_format")
+        assert fmt["default"] == "decimal_dot"
+        await submit(
+            "behaviour", {"sensor_name": "Price", "unit": "GBP", "number_format": "decimal_dot"}
+        )
+        await submit("create_entry", {"failure_mode": "keep_last_reading", "max_stale_minutes": 15})
+        await hass.async_block_till_done()
+    (entry,) = hass.config_entries.async_entries(DOMAIN)
+    assert entry.data["entities"][0]["number_format"] == "decimal_dot"
+    assert entry.data["entities"][0]["state_class"] == "measurement"
+    assert entry.data["max_stale_minutes"] == 15
 
 
 async def test_scrape_retry_disambiguation_and_duplicate(hass, submit):
@@ -129,7 +158,7 @@ async def test_connection_retry_does_not_replay_removed_headers_or_body(submit):
         await submit("connection", {"url": URL, "connection_options": True})
         fetch.assert_not_called()
         fetch.side_effect = WebDataConnectionError("private", status=401)
-        await submit(
+        retry = await submit(
             "connection",
             {
                 "url": URL,
@@ -140,6 +169,9 @@ async def test_connection_retry_does_not_replay_removed_headers_or_body(submit):
             },
             errors={"base": "unauthorized"},
         )
+        shown = {f["name"]: f["description"]["suggested_value"] for f in retry["data_schema"]}
+        assert shown["headers"] == '{"Authorization":"old"}'
+        assert shown["payload"] == "old body" and shown["verify_ssl"] is False
         fetch.side_effect = None
         fetch.return_value = FetchResponse(200, "application/json", "1", 1)
         await submit("json_mode", {"url": URL + "/fixed"})
@@ -168,6 +200,40 @@ async def test_json_selection_name_collisions_and_type_inference(hass, submit):
         ("air_now_2", "text"),
         ("air_now_3", "number"),
     ]
+
+
+async def test_json_setup_limits_and_long_keys_remain_editable(hass, submit):
+    await submit("source", {"source_name": "Station", "source_type": "json"})
+    prefix = "weather" * 25
+    values = {prefix + str(i): i for i in range(101)}
+    paths = ["/" + name for name in values]
+    with patch(FETCH, return_value=FetchResponse(200, "application/json", "", values)):
+        await submit("json_mode", {"url": URL})
+        await submit("json_values", {"next_step_id": "json_values"})
+        retry = await submit(
+            "json_values", {"selected_values": paths}, errors={"base": "too_many_readings"}
+        )
+        assert retry["data_schema"][0]["description"]["suggested_value"] == paths
+        await submit("behaviour", {"selected_values": paths[:100]})
+        await submit("create_entry", {"scan_interval": 60, "failure_mode": "unavailable"})
+        await hass.async_block_till_done()
+    (entry,) = hass.config_entries.async_entries(DOMAIN)
+    rows = SOURCE_FIELDS["entities"](entry.data["entities"])
+    assert [row["path"] for row in rows] == paths[:100]
+    assert len({row["key"] for row in rows}) == 100
+    assert all(len(row["name"]) <= 150 and len(row["key"]) <= 150 for row in rows)
+
+
+async def test_last_page_sensor_finishes_at_the_editor_limit(hass):
+    flow = WebDataAssistantConfigFlow()
+    flow.hass = hass
+    flow._source = {"source_name": "Prices", "entities": [{"key": str(i)} for i in range(99)]}
+    flow._response_text = "<p>Example</p>"
+    form = await flow.async_step_scrape_search({"search_text": "Example"})
+    assert "add_another" not in form["data_schema"].schema
+    result = await flow.async_step_scrape_value({"sensor_name": "Final", "add_another": True})
+    assert result["step_id"] == "behaviour"
+    assert len(flow._source["entities"]) == 100
 
 
 async def test_stale_wizard_steps_and_invalid_selection_recover(hass):
