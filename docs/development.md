@@ -47,7 +47,7 @@ python tests/test_extraction_preview.py -v
 python tests/test_selector_candidates.py -v
 ```
 
-Tests cover conversion, stale deadlines, conditional requests, real HTTP fixtures, registry cleanup, rollback, access control, optional attributes, response limits and Repairs. Two loopback servers check that redirects cannot pass user headers or POST bodies across origins. A controlled clock tests rate limits and recovery. Generated examples exercise number parsing and HTML text boundaries. Lifecycle checks follow readings through nulls, missing fields, bad values, recovery and restarts. A recorder test queries hourly minimum, time-weighted mean and maximum for a price per kWh. The selector regression counts whole-document scans to keep the performance check independent of machine speed.
+Tests cover conversion, stale deadlines, conditional requests, real HTTP fixtures, registry cleanup, rollback, access control, optional attributes, response limits and Repairs. Two loopback servers verify the public header allowlist and that credentials and POST bodies stay on trusted redirect hops. Python and JavaScript share `tests/reading_cases.json` for number selection and conversion. Add both a new example and a counterexample when changing parsing rules. A controlled clock tests rate limits and recovery. Generated examples exercise number parsing and HTML text boundaries. Lifecycle checks follow readings through nulls, missing fields, bad values, recovery and restarts. A recorder test queries hourly minimum, time-weighted mean and maximum for a price per kWh. The selector regression counts whole-document scans to keep the performance check independent of machine speed.
 
 ### Coverage checks
 

@@ -378,6 +378,9 @@ def test_shared_number_choices(case):
     [
         ("12<span>.</span>\n99", "12.99"),
         ("12, <b>99 €</b>", "12,99 €"),
+        ("12,\n99 €", "12,99 €"),
+        ("12, <b>99</b> <span>€</span>", "12,99 €"),
+        ("<td>12,</td><td>99 €</td>", "12, 99 €"),
         ("£12 <span>.99</span>", "£12.99"),
         ("Dec 29,<span> 2026</span>", "Dec 29, 2026"),
         ("21, <i>22</i>", "21, 22"),
@@ -428,3 +431,11 @@ def test_rss_zone_is_not_silently_discarded(zone):
         assert convert_value(raw, row, local) == datetime(
             2026, 12, 29, 12, tzinfo=UTC if zone else local
         )
+
+
+def test_hidden_results_cannot_exhaust_the_visible_result_budget():
+    page = "<span hidden>Match</span>" * 60 + "<b>Match</b>"
+    results = find_html_text_matches(page, "Match")
+    assert len(results) == 50
+    assert results[0].tag == "b" and not results[0].hidden
+    assert all(m.hidden for m in results[1:])

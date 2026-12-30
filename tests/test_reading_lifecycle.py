@@ -452,7 +452,7 @@ async def test_settings_only_edit_with_broken_reading(hass, api):
         assert entry.runtime_data.update_interval == timedelta(minutes=12)
 
 
-async def test_long_pause_has_warning_and_manual_recovery(hass, api, freezer):
+async def test_long_pause_has_warning_and_manual_recovery(hass, api):
     with patch(FETCH, return_value=response(a=1, b=2)) as fetch:
         entry = await setup(hass, scan_interval=1)
         c = entry.runtime_data
@@ -461,9 +461,12 @@ async def test_long_pause_has_warning_and_manual_recovery(hass, api, freezer):
         assert c.update_interval == timedelta(days=1)
         issue_id = f"{entry.entry_id}_source_down"
         assert ir.async_get(hass).async_get_issue(DOMAIN, issue_id)
-        freezer.tick(31)
+        # Only advance the cooldown check. Jumping HA's entire event loop
+        # past the websocket heartbeat disconnects the test client.
         fetch.side_effect = None
-        await api("refresh_source", entry_id=entry.entry_id)
+        with patch("custom_components.web_data_assistant.management.dt_util") as clock:
+            clock.utcnow.return_value = c.manual_retry_at + timedelta(seconds=1)
+            await api("refresh_source", entry_id=entry.entry_id)
         assert c.retry_at is None and c.update_interval == timedelta(minutes=1)
         assert not ir.async_get(hass).async_get_issue(DOMAIN, issue_id)
 
@@ -501,3 +504,21 @@ async def test_edit_survives_background_learning(hass, api, manual):
             **definition(),
             failure="source_changed",
         )
+
+
+async def test_moving_a_reading_does_not_inherit_the_previous_paths_format(hass, api):
+    with patch(FETCH, return_value=response(a=1, b=2)) as fetch:
+        entry = await setup(hass)
+        params = {"entry_id": entry.entry_id}
+        draft = await api("get_source", **params)
+        fetch.return_value = response(a="1.25", b=2, c="2,50")
+        await entry.runtime_data.async_refresh()
+        assert entry.data["entities"][0]["number_format"] == "decimal_dot"
+        await api(
+            "update_source",
+            **params,
+            base_revision=draft["base_revision"],
+            **definition(entities=[dict(A, path="/c"), B]),
+        )
+        assert entry.data["entities"][0]["number_format"] == "decimal_comma"
+        assert state(hass, entry).state == "2.5"

@@ -238,20 +238,18 @@ def _joined_text(chunks: list) -> str:
                 continue
             if (left[-1].isdigit() and re.match(r"[.,]\d", right)) or (
                 right[0].isdigit()
-                and (
-                    re.search(r"\d\.$", left)
-                    or re.search(r"[£€$¥₹]\s*[\d.,]+,$", left)
-                    or (
-                        re.fullmatch(r"\s*\d[\d.]*,", left)
-                        and re.match(r"\d{1,2}\s*[£€$¥₹]", right)
-                    )
-                )
+                and (re.search(r"\d\.$", left) or re.search(r"[£€$¥₹]\s*[\d.,]+,$", left))
             ):
                 joined[previous:] = [left]
                 chunk = right
         previous = len(joined)
         joined.append(chunk)
-    return _normalise_text("".join(joined))
+    text = _normalise_text("".join(joined))
+    # A trailing currency sign can be in yet another span. Require the
+    # whole reading to be a price, with no paragraph, cell or line break.
+    if _BREAK not in chunks and _LINE not in chunks:
+        text = re.sub(r"^(\d[\d.]*,) (\d{1,2} ?[£€$¥₹])$", r"\1\2", text)
+    return text
 
 
 _UNIT_SPACE = re.compile(r"(?<=\d) (?=[°%μµa-z])|(?<=[£€$₹]) (?=\d)")
@@ -304,7 +302,8 @@ def _smallest_text_matches(soup: BeautifulSoup, search_text: str) -> list[Tag]:
             if not matched and chunks:
                 spaced = _search_text(" ".join(c for c in chunks if isinstance(c, str)))
                 if needle in spaced or (
-                    len(chunks) > 1 and needle in _search_text(_joined_text(chunks))
+                    (len(chunks) > 1 or ", " in spaced)
+                    and needle in _search_text(_joined_text(chunks))
                 ):
                     if not hidden:
                         matches.append(tag)
