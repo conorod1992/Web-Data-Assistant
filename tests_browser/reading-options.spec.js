@@ -433,11 +433,13 @@ test("whole numeric readings still reject a second copy of the same selection", 
       source_type: "scrape",
       entities: [{ key: "price", name: "Price", selector: ".temp", value_type: "number" }],
     },
-    replies: { search_html: { matches: [{ ...sample, text: "12.99" }] } },
+    replies: { search_html: { matches: [{ ...sample, hidden: true, text: "12.99" }] } },
   });
   await button(p.locator(".source-card").first(), "Edit").click();
   await field(p, "Current text or value").fill("12.99");
   await button(p, "Find matches").click();
+  await expect(p.locator(".match").first()).toContainText("Hidden on the page");
+  await p.locator(".match").first().click();
   await field(p, "New sensor name").fill("Offer");
   await field(p, "Value type").first().selectOption("number");
   await button(p, "Save changes").click();
@@ -466,6 +468,7 @@ test("counting price elements clears extraction and conversion settings", async 
   });
   await button(p.locator(".source-card").first(), "Edit").click();
   await field(p, "When the list changes").selectOption("count");
+  await field(p, "Include hidden matches").check();
   await expect(field(p, "Read number from")).toHaveCount(0);
   await expect(field(p, "Convert pence to pounds")).toHaveCount(0);
   await button(p, "Save changes").click();
@@ -477,6 +480,7 @@ test("counting price elements clears extraction and conversion settings", async 
       index: 0,
       value_type: "number",
       operation: "count",
+      include_hidden: true,
     },
   ]);
 });
@@ -489,5 +493,11 @@ test("show the next retry after rate limiting", async ({ page }) => {
   });
   const card = p.locator(".source-card").first();
   await expect(card).toContainText("Rate limited");
-  await expect(button(card, "Refresh now")).toBeDisabled();
+  await expect(button(card, "Try again now")).toBeEnabled();
+});
+
+test("guide labels hidden results before selection", async ({page}) => {
+  const panel = await setup(page, { search_html: { matches: [{ ...sample, hidden:true }] } });
+  await connect(panel);
+  await expect(panel.locator(".pick").first()).toContainText("Hidden on the page");
 });

@@ -169,10 +169,10 @@ function sourceCard(p, s) {
     }
     <div class="actions">
       <button
-        ?disabled=${busy || s.state !== "loaded" || Date.parse(s.retry_at) > Date.now()}
+        ?disabled=${busy || s.state !== "loaded"}
         @click=${() => p.refresh(s)}
       >
-        ${refresh ? "Refreshing…" : s.source_available ? "Refresh now" : "Try now"}
+        ${refresh ? "Refreshing…" : Date.parse(s.retry_at) > Date.now() ? "Try again now" : s.source_available ? "Refresh now" : "Try now"}
       </button>
       <button ?disabled=${busy} @click=${() => p.open(s, "edit")}>Edit</button>
       <button ?disabled=${busy} @click=${() => p.open(s, "append")}>Add reading</button>

@@ -52,8 +52,8 @@ const quantities = new Map([
 export function infer(sample) {
   const text = sample.preview.trim().replace(/^US\$/, "USD");
   if (["int", "float"].includes(sample.value_type)) return { value_type: "number" };
-  if (/^(?:From\s+)?[£€$¥₹]\s*\d+(?:[.,]\d+)*(?:\s+inc VAT)?$/i.test(text) && /From|VAT/i.test(text))
-    return { ...infer({ preview: text.replace(/^From\s+|\s+inc VAT$/gi, "") }), number_index: 0 };
+  if (/^(?:(?:From|Now)\s+)?[£€$¥₹]\s*\d+(?:[.,]\d+)*(?:\s+(?:inc VAT|each))?$/i.test(text) && /From|Now|VAT|each/i.test(text))
+    return { ...infer({ preview: text.replace(/^(?:From|Now)\s+|\s+(?:inc VAT|each)$/gi, "") }), number_index: 0 };
   if (/^(open|closed) now$/i.test(text))
     return { value_type: "binary", label: "Status", on_words: ["Open now"], off_words: ["Closed now"] };
   if (/^(on|off|open|closed|true|false|yes|no|active|inactive)$/i.test(text))
@@ -151,6 +151,8 @@ const remedies = new Map([
 ]);
 export function advice(reason, code) {
   if (code === "boolean") code = "binary";
+  if (/^Unsafe redirect blocked\. Destination origin: https?:\/\/[^\s/?#@]+$/.test(reason))
+    return reason + " — check the final address before reconnecting.";
   if (/^(unsafe redirect|too many redirects)/i.test(reason))
     return "The site redirected the request. Check the final address before reconnecting.";
   if (remedies.has(code)) return remedies.get(code);

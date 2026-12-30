@@ -339,7 +339,7 @@ async def test_custom_settings_roundtrip_and_structured_errors(hass, api):
         assert test["error_codes"] == {"a": "binary", "b": "missing_reading"}
 
 
-async def test_rate_limit_blocks_manual_requests_then_recovers(hass, api, freezer):
+async def test_rate_limit_throttles_manual_requests_then_recovers(hass, api, freezer):
     with patch(FETCH, return_value=response(a=1, b=2)) as fetch:
         entry = await setup(hass, scan_interval=1)
         c = entry.runtime_data
@@ -347,8 +347,7 @@ async def test_rate_limit_blocks_manual_requests_then_recovers(hass, api, freeze
         await c.async_refresh()
         assert c.retry_at == c.last_checked + timedelta(minutes=10)
         before = fetch.call_count
-        card = await api("refresh_source", entry_id=entry.entry_id)
-        assert card["retry_at"] == c.retry_at.isoformat()
+        await api("refresh_source", entry_id=entry.entry_id, failure="retry_later")
         assert fetch.call_count == before
         freezer.tick(30)
         await c.async_refresh()
@@ -451,3 +450,54 @@ async def test_settings_only_edit_with_broken_reading(hass, api):
         assert fetch.call_count == 1  # only the coordinator after reloading
         assert state(hass, entry).state == "unavailable" and state(hass, entry, "b").state == "12"
         assert entry.runtime_data.update_interval == timedelta(minutes=12)
+
+
+async def test_long_pause_has_warning_and_manual_recovery(hass, api, freezer):
+    with patch(FETCH, return_value=response(a=1, b=2)) as fetch:
+        entry = await setup(hass, scan_interval=1)
+        c = entry.runtime_data
+        fetch.side_effect = WebDataConnectionError("HTTP 429", status=429, retry_after=9999999)
+        await c.async_refresh()
+        assert c.update_interval == timedelta(days=1)
+        issue_id = f"{entry.entry_id}_source_down"
+        assert ir.async_get(hass).async_get_issue(DOMAIN, issue_id)
+        freezer.tick(31)
+        fetch.side_effect = None
+        await api("refresh_source", entry_id=entry.entry_id)
+        assert c.retry_at is None and c.update_interval == timedelta(minutes=1)
+        assert not ir.async_get(hass).async_get_issue(DOMAIN, issue_id)
+
+
+@pytest.mark.parametrize("manual", [False, True])
+async def test_edit_survives_background_learning(hass, api, manual):
+    with patch(FETCH, return_value=response(a=1, b=2)) as fetch:
+        entry = await setup(hass)
+        params = {"entry_id": entry.entry_id}
+        config = await api("get_source", **params)
+        fetch.return_value = response(a="1.25", b=2)
+        await entry.runtime_data.async_refresh()
+        fetch.return_value = response(a="1.25", b="2.25")
+        await entry.runtime_data.async_refresh()
+        assert entry.data["entities"][0]["number_format"] == "decimal_dot"
+        rows = [dict(A), dict(B)]
+        if manual:
+            rows[0]["number_format"] = "decimal_comma"
+            fetch.return_value = response(a="1,25", b="2.25")
+        await api(
+            "update_source",
+            **params,
+            base_revision=config["base_revision"],
+            **definition(scan_interval=30, entities=rows),
+        )
+        assert entry.data["entities"][0]["number_format"] == (
+            "decimal_comma" if manual else "decimal_dot"
+        )
+        assert entry.data["entities"][1]["number_format"] == "decimal_dot"
+        assert entry.data["scan_interval"] == 30
+        await api(
+            "update_source",
+            **params,
+            base_revision=config["base_revision"],
+            **definition(),
+            failure="source_changed",
+        )

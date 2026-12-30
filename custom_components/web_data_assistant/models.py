@@ -49,6 +49,7 @@ class WebDataEntityConfig:
     date_format: str = "iso"
     time_format: str = "auto"
     optional_attributes: list[str] = field(default_factory=list)
+    include_hidden: bool = False
     operation: str | None = None
     filter_path: str | None = None
     filter_value: str | None = None
@@ -95,6 +96,7 @@ class WebDataEntityConfig:
             date_format=data.get("date_format", "iso"),
             time_format=data.get("time_format", "auto"),
             optional_attributes=list(data.get("optional_attributes", [])),
+            include_hidden=data.get("include_hidden", False),
             operation=data.get("operation"),
             filter_path=data.get("filter_path"),
             filter_value=data.get("filter_value"),
@@ -116,6 +118,8 @@ class WebDataEntityConfig:
         if self.selector is not None:
             data[CONF_SELECTOR] = self.selector
             data[CONF_INDEX] = self.index
+        if self.include_hidden:
+            data["include_hidden"] = True
         if self.attribute:
             data[CONF_ATTRIBUTE] = self.attribute
         if self.unit:
@@ -200,3 +204,4 @@ class HtmlMatch:
     context: str
     tag: str
     candidates: list[dict[str, Any]] = field(default_factory=list)
+    hidden: bool = False

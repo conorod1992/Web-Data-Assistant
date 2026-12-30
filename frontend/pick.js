@@ -120,7 +120,7 @@ function matches(g) {
             const added = d.alreadyAdded(m, m.text);
             return html`<div class="stack">
               <button class="pick" ?disabled=${added} @click=${() => g.pick(m)}>
-                <strong>${m.text}</strong><span>${m.context}</span>
+                <strong>${m.text}</strong><span>${m.hidden ? "Hidden on the page · " : ""}${m.context}</span>
                 <span
                   >${added ? "Already added" : d.matches.length === 1 ? "Use this reading →" : "Choose →"}</span
                 >

@@ -24,7 +24,7 @@ These ratings describe one response. Even an ID can change. Selectors favour esc
 
 ### When the list changes
 
-Strict and Flexible keep the original HTML indices, including hidden elements. If the selected text becomes hidden, the reading reports an error instead of silently switching to a sibling. List operations on text skip hidden elements. Explicit attribute and embedded JSON readings still use the original HTML, even inside hidden sections.
+Strict and Flexible keep the original HTML indices, including hidden elements. Direct selections continue reading their target if it becomes hidden. Hidden children are excluded from the selected text. List operations on text skip hidden targets unless you select **Include hidden matches**. Explicit attribute and embedded JSON readings still use the original HTML, even inside hidden sections.
 
 For a page containing `<ul id="news">` with links in each list item, test `#news li a`. The match index starts at zero.
 

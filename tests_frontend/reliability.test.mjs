@@ -1,3 +1,4 @@
+import cases from "../tests/reading_cases.json" with { type: "json" };
 import test from "node:test";
 import assert from "node:assert/strict";
 import { advice, infer } from "../frontend/guidance.js";
@@ -199,6 +200,8 @@ test("common units, price qualifiers and stored conversion choices", () => {
   assert.deepEqual(numbersIn("Now 1 234,56, previously 2 345,67"), ["1 234,56", "2 345,67"]);
   assert.deepEqual(numbersIn("Was 31p/kWh, now 25.3 p/kWh"), ["31p/kWh", "25.3 p/kWh"]);
   assert.match(advice("Unsafe redirect blocked"), /final address/);
+  assert.match(advice("Unsafe redirect blocked. Destination origin: https://site.test"), /site\.test/);
+  assert.doesNotMatch(advice("Unsafe redirect blocked. Destination origin: https://site.test/private"), /private/);
   for (const [preview, unit] of [
     ["US$12.99", "USD"],
     ["12 m3", "m³"],
@@ -236,3 +239,14 @@ test("common units, price qualifiers and stored conversion choices", () => {
   assert.equal(entity.number_index, 0);
   assert.equal(entity.pence, true);
 });
+
+for (const [preview, tokens, , unit] of cases) {
+  test("shared reading fixture " + preview, () => {
+    assert.deepEqual(numbersIn(preview), tokens);
+    if (unit) {
+      const row = infer({ preview });
+      assert.equal(row.value_type, "number");
+      assert.equal(row.unit, unit);
+    }
+  });
+}

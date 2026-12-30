@@ -1,6 +1,8 @@
 """Table-driven cases for changing web readings."""
 
+import json
 from datetime import UTC, date, datetime
+from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -14,6 +16,7 @@ from custom_components.web_data_assistant.extraction import (
 from custom_components.web_data_assistant.models import WebDataEntityConfig as Entity
 from custom_components.web_data_assistant.values import (
     convert_value,
+    numeric_sample,
     parse_number,
 )
 
@@ -104,7 +107,7 @@ def test_price_padding_inside_tags(left, right, expected, unit):
 
 def test_page_boundaries_and_hidden_content():
     page = '<div><header>Today</header><main>14</main><b hidden>secret</b><i style="display: none">old</i><em style="visibility:hidden">extra</em></div>'
-    assert not find_html_text_matches(page, "secret")
+    assert find_html_text_matches(page, "secret")[0].hidden
     assert find_html_text_matches(page, "Today 14")[0].text == "Today 14"
     assert extract_html_entities(page, [Entity("x", "Now", selector="div")]).values == {
         "x": "Today 14"
@@ -121,9 +124,8 @@ def test_polling_distinguishes_hidden_fixed_and_dynamic_matches(hidden):
         f'<b class="price" {hidden}>1000</b>'
         '<script hidden type="application/json">{"price": 7}</script>'
     )
-    assert not find_html_text_matches(html, "999")
-    with pytest.raises(ValueError, match="hidden"):
-        preview_html_selector(html, ".price", 0)
+    assert find_html_text_matches(html, "999")[0].hidden
+    assert preview_html_selector(html, ".price", 0)["text"] == "999"
     assert preview_html_selector(html, ".price", 1)["match_count"] == 4
     rows = [
         Entity("fixed", "Fixed", selector=".price", expected_match_count=4),
@@ -138,8 +140,10 @@ def test_polling_distinguishes_hidden_fixed_and_dynamic_matches(hidden):
         ],
     ]
     result = extract_html_entities(html, rows)
-    assert set(result.extraction_errors) == {"fixed", "flexible"}
+    assert not result.extraction_errors
     assert result.values == {
+        "fixed": "999",
+        "flexible": "1000",
         "live": "12",
         "attr": "999",
         "dynamic": "999",
@@ -249,6 +253,8 @@ def test_unit_spacing_is_relaxed_only_during_lookup(page, query):
 @pytest.mark.parametrize(
     ("kind", "raw", "opts", "expected"),
     [
+        ("binary", "Not open today", {"off_words": ["not open"], "word_match": "contains"}, False),
+        ("binary", "One lane", {"word_match": "literal_prefix"}, True),
         ("binary", "Closed · Opens 9am", {"word_match": "prefix"}, False),
         (
             "binary",
@@ -309,6 +315,10 @@ def test_new_types_across_sources_and_saved_definitions(kind, raw, opts, expecte
     ("kind", "raw", "opts"),
     [
         ("binary", "closed or open", {"word_match": "contains"}),
+        ("binary", "Opens 9am", {"word_match": "prefix"}),
+        ("binary", "One lane blocked", {"word_match": "prefix"}),
+        ("binary", "Not open today", {"word_match": "contains"}),
+        ("binary", "It isn’t open", {"word_match": "contains"}),
         ("binary", "alone", {"word_match": "contains"}),
         ("number", "x" * 4096 + "12.99", {"number_index": 0}),
         ("number", "x" * 4095 + "2" * 257, {"number_index": 0}),
@@ -344,3 +354,77 @@ def test_null_distinct_from_missing(kind):
     assert result.values == {"x": None}
     assert not result.extraction_errors
     assert extract_json_entities({}, [x]).error_codes == {"x": "missing_reading"}
+
+
+@pytest.mark.parametrize(
+    "case", json.loads(Path(__file__).with_name("reading_cases.json").read_text(encoding="utf-8"))
+)
+def test_shared_number_choices(case):
+    raw, tokens, values, *units = case
+    for i, token in enumerate(tokens):
+        row = Entity("x", "X", value_type="number", number_index=i, unit=next(iter(units), None))
+        assert numeric_sample(raw, row).strip() == token
+        assert convert_value(raw, row) == values[i]
+    row.number_index = len(tokens)
+    with pytest.raises(ValueError):
+        numeric_sample(raw, row)
+    if units and units[0] != "GBP":
+        row.number_index = None
+        assert convert_value(raw, row) == values[0]
+
+
+@pytest.mark.parametrize(
+    ("html", "expected"),
+    [
+        ("12<span>.</span>\n99", "12.99"),
+        ("12, <b>99 €</b>", "12,99 €"),
+        ("£12 <span>.99</span>", "£12.99"),
+        ("Dec 29,<span> 2026</span>", "Dec 29, 2026"),
+        ("21, <i>22</i>", "21, 22"),
+        ("<span hidden>old</span>12", "12"),
+        *[
+            (f"<{t}>Room 1.</{t}><{t}>21 °C</{t}>", "Room 1. 21 °C")
+            for t in ("p", "li", "td", "div")
+        ],
+        ("Room 1.<br>21 °C", "Room 1. 21 °C"),
+    ],
+)
+def test_legacy_and_structural_boundaries(html, expected):
+    page = f"<section>{html}</section>"
+    assert preview_html_selector(page, "section")["text"] == expected
+    assert find_html_text_matches(page, expected)
+    row = Entity("x", "X", selector="section")
+    assert extract_html_entities(page, [row]).values["x"] == expected
+
+
+def test_visibility_priority_and_explicit_inclusion():
+    page = "<div hidden><b>15.2</b></div><b>15.2</b>"
+    assert [m.hidden for m in find_html_text_matches(page, "15.2")] == [False, True]
+    row = Entity(
+        "x",
+        "X",
+        selector="b",
+        operation="average",
+        include_hidden=True,
+        value_type="number",
+        decimals=0,
+    )
+    assert Entity.from_dict(row.as_dict()) == row
+    value = extract_html_entities(page, [row]).values["x"]
+    assert value == 15 and type(value) is int
+    row.operation = "count"
+    assert extract_html_entities(page, [row]).values["x"] == 2
+
+
+@pytest.mark.parametrize("zone", ["CEST", "JST", "-0000", "+0000", "GMT", ""])
+def test_rss_zone_is_not_silently_discarded(zone):
+    row = Entity("x", "X", value_type="timestamp")
+    local = ZoneInfo("America/New_York")
+    raw = "29 Dec 2026 12:00 " + zone
+    if zone in ("CEST", "JST"):
+        with pytest.raises(ValueError):
+            convert_value(raw, row, local)
+    else:
+        assert convert_value(raw, row, local) == datetime(
+            2026, 12, 29, 12, tzinfo=UTC if zone else local
+        )

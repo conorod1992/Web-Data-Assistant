@@ -55,6 +55,7 @@ function sameLocation(item, row) {
     item.path === row.path &&
     Number(item.index || 0) === Number(row.index || 0) &&
     item.operation === row.operation &&
+    !!item.include_hidden === !!row.include_hidden &&
     (item.attribute || "") === (row.attribute || "") &&
     item.embedded_path === row.embedded_path &&
     (item.filter_path ?? null) === (row.filter_path ?? null) &&
@@ -106,6 +107,7 @@ export function asEntity(row) {
     if (row.expected_match_count != null) item.expected_match_count = Number(row.expected_match_count);
   }
   if (row.operation) {
+    if (row.include_hidden && row.selector && !row.attribute && row.embedded_path == null) item.include_hidden = true;
     if (row.filter_path != null) {
       item.filter_path = row.filter_path;
       item.filter_value = row.filter_value ?? "";

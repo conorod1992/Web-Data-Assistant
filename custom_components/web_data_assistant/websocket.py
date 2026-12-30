@@ -48,7 +48,7 @@ from .source import (
     source_data,
     verify_sample,
 )
-from .values import convert_value
+from .values import convert_value, round_reading
 
 
 def _escape_pointer_part(part: str) -> str:
@@ -286,6 +286,7 @@ async def websocket_search_html(
                     "index": match.index,
                     "text": match.text,
                     "context": match.context,
+                    "hidden": match.hidden,
                     "tag": match.tag,
                     "candidates": match.candidates,
                     "match_count": match.candidates[0]["match_count"] if match.candidates else None,
@@ -421,8 +422,7 @@ async def websocket_preview_value(
     config = WebDataEntityConfig.from_dict(msg["entity"])
     try:
         value = convert_value(msg["value"], config, dt_util.DEFAULT_TIME_ZONE)
-        if config.decimals is not None and type(value) in (float, int):
-            value = round(value, config.decimals)
+        value = round_reading(value, config.decimals)
     except ValueError as err:
         connection.send_error(msg["id"], "invalid_value", str(err))
         return

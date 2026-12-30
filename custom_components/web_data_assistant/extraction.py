@@ -28,6 +28,7 @@ from .values import (
     numeric_sample,
     parse_number,
     read_number,
+    round_reading,
 )
 
 _TEXT_BREAKS = {
@@ -202,23 +203,49 @@ def _visible_targets(matches: list[Tag]) -> list[Tag]:
     return visible
 
 
-def _joined_text(chunks: list[str]) -> str:
+# Ordinary whitespace may separate inline price fragments. A structural break
+# must survive until joining is finished, even next to punctuation.
+_BREAK = object()
+_LINE = object()
+
+
+def _joined_text(chunks: list) -> str:
     """Join fractional fragments across markup, never inside ordinary prose."""
     joined = []
     previous = None
     for chunk in chunks:
+        if chunk is _LINE:
+            # Preserve the older currency layout £12<br>.99 without
+            # joining a sentence ending in a digit and period.
+            if previous is None or not re.search(r"[£€$¥₹]\s*[\d.,]+$", joined[previous].rstrip()):
+                previous = None
+            joined.append(" ")
+            continue
+        if chunk is _BREAK:
+            joined.append(" ")
+            previous = None
+            continue
         right = chunk.lstrip()
         if not right:
             joined.append(chunk)
             continue
         if previous is not None:
             left = joined[previous].rstrip()
-            # Padding can sit inside either tag or in a separate text node.
-            # A trailing comma also separates dates and lists, so require a
-            # currency marker before treating that boundary as a decimal.
+            # A decimal mark can occupy its own inline tag. Keep enough
+            # context to distinguish a comma in a date from a euro price.
+            if left[-1].isdigit() and right.strip() in (".", ","):
+                joined[previous:] = [left + right.strip()]
+                continue
             if (left[-1].isdigit() and re.match(r"[.,]\d", right)) or (
                 right[0].isdigit()
-                and (re.search(r"\d\.$", left) or re.search(r"[£€$¥₹]\s*[\d.,]+,$", left))
+                and (
+                    re.search(r"\d\.$", left)
+                    or re.search(r"[£€$¥₹]\s*[\d.,]+,$", left)
+                    or (
+                        re.fullmatch(r"\s*\d[\d.]*,", left)
+                        and re.match(r"\d{1,2}\s*[£€$¥₹]", right)
+                    )
+                )
             ):
                 joined[previous:] = [left]
                 chunk = right
@@ -242,12 +269,14 @@ def _visible_text(tag: Tag) -> str:
     while pending:
         child = pending.pop()
         if child is None:
-            chunks.append(" ")
+            chunks.append(_BREAK)
         elif isinstance(child, Tag):
             if _hidden(child):
                 continue
-            if child.name in _TEXT_BREAKS:
-                chunks.append(" ")
+            if child.name == "br":
+                chunks.append(_LINE)
+            elif child.name in _TEXT_BREAKS:
+                chunks.append(_BREAK)
                 pending.append(None)
             pending.extend(reversed(child.contents))
         elif type(child) is NavigableString:
@@ -256,40 +285,47 @@ def _visible_text(tag: Tag) -> str:
 
 
 def _smallest_text_matches(soup: BeautifulSoup, search_text: str) -> list[Tag]:
-    """Visit each subtree once, skipping hidden branches and matching ancestors."""
+    """Keep hidden hits separate so they cannot suppress or displace visible ones."""
     needle = _search_text(search_text)
     matches: list[Tag] = []
+    hidden_matches: list[Tag] = []
     # Each frame contains visible text chunks and a flag for a matched child.
-    stack = [(soup, iter(soup.children), [], False)]
+    stack = [(soup, iter(soup.children), [], False, False)]
     while stack and len(matches) < MAX_HTML_MATCHES:
-        tag, children, chunks, matched = stack[-1]
+        tag, children, chunks, matched, hidden = stack[-1]
         child = next(children, None)
         if isinstance(child, Tag):
-            if not _hidden(child):
-                stack.append((child, iter(child.children), [], False))
+            if child.name not in _NON_VISIBLE_TEXT_TAGS:
+                stack.append((child, iter(child.children), [], False, hidden or _concealed(child)))
         elif child is None:
             stack.pop()
             if not stack:
                 break
             if not matched and chunks:
-                spaced = _search_text(" ".join(chunks))
+                spaced = _search_text(" ".join(c for c in chunks if isinstance(c, str)))
                 if needle in spaced or (
                     len(chunks) > 1 and needle in _search_text(_joined_text(chunks))
                 ):
-                    matches.append(tag)
+                    if not hidden:
+                        matches.append(tag)
+                    elif len(hidden_matches) < MAX_HTML_MATCHES:
+                        hidden_matches.append(tag)
                     matched = True
-            parent, siblings, parts, already_matched = stack[-1]
+            if _concealed(tag):
+                continue
+            parent, siblings, parts, already_matched, parent_hidden = stack[-1]
             if matched:
-                stack[-1] = parent, siblings, [], True
+                stack[-1] = parent, siblings, [], True, parent_hidden
             elif not already_matched:
-                if tag.name in _TEXT_BREAKS:
-                    parts.append(" ")
-                parts.extend(chunks)
-                if tag.name in _TEXT_BREAKS:
-                    parts.append(" ")
+                if tag.name == "br":
+                    parts.append(_LINE)
+                elif tag.name in _TEXT_BREAKS:
+                    parts.extend([_BREAK, *chunks, _BREAK])
+                else:
+                    parts.extend(chunks)
         elif type(child) is NavigableString and not matched and tag is not soup:
             chunks.append(str(child))
-    return matches
+    return (matches + hidden_matches)[:MAX_HTML_MATCHES]
 
 
 def _context_for_tag(tag: Tag) -> str:
@@ -325,6 +361,7 @@ def find_html_text_matches(html: str, search_text: str) -> list[HtmlMatch]:
                 index=recommended.index,
                 text=_preview(_visible_text(tag)),
                 context=_context_for_tag(tag),
+                hidden=not _visible_targets([tag]),
                 tag=tag.name,
                 candidates=[candidate.as_dict() for candidate in candidates],
             )
@@ -368,9 +405,7 @@ def _html_tag_value(selected: Tag, attribute: str | None = None) -> str:
         if isinstance(value, list):
             return " ".join(str(item) for item in value)
         return str(value)
-    # Keep stored indices tied to the same DOM nodes, even when a sibling hides.
-    if not _visible_targets([selected]):
-        raise ValueError("The selected element is hidden. Check the page or choose another match.")
+    # An explicit target can itself be hidden. Its hidden children stay excluded.
     return _visible_text(selected)
 
 
@@ -488,8 +523,7 @@ def _store(
             value = None if raw is None else parse_number(raw)
         else:
             value = convert_value(raw, entity, zone)
-        if entity.decimals is not None and type(value) in (float, int):
-            value = round(value, entity.decimals)
+        value = round_reading(value, entity.decimals)
     except ValueError as err:
         result.extraction_errors[entity.key] = str(err)
         result.error_codes[entity.key] = "number" if entity.unit else entity.value_type
@@ -536,7 +570,7 @@ def _page_value(soup: BeautifulSoup, entity: WebDataEntityConfig) -> Any:
     if entity.operation and entity.embedded_path is None:
         validate_html_selector(entity.selector)
         matches = soup.select(entity.selector)
-        if not entity.attribute:
+        if not entity.attribute and not entity.include_hidden:
             matches = _visible_targets(matches)
         if entity.operation == "count":
             return len(matches)

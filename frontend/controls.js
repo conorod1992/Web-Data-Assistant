@@ -436,7 +436,7 @@ export function settings(p, row, kind = "json") {
     ${
       type === "binary" || type === "boolean"
         ? html`<div class="stack">
-            ${select("Match words by", row.word_match || "exact", { exact: "Exactly matches", prefix: "Starts with", contains: "Contains whole words" }, (v) => set("word_match", v))}
+            ${select("Match words by", row.word_match || "exact", { exact: "Exactly matches", prefix: "Starts with a whole word", literal_prefix: "Starts with any text", contains: "Contains whole words" }, (v) => set("word_match", v))}
             <small
               >Open, yes and on already work, as do closed, no and off. Add other labels exactly as they
               appear, one per line. Capitalisation doesn’t matter.</small

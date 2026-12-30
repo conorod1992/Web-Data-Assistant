@@ -43,3 +43,20 @@ def test_markup_preserves_punctuation_and_word_boundaries(text):
     mid = len(text) // 2
     html = f"<p>{escape(text[:mid])}<span>{escape(text[mid:])}</span></p>"
     assert extract_html_value(html, "p") == " ".join(text.split())
+
+
+@given(
+    st.integers(1, 99999),
+    st.integers(0, 99),
+    st.sampled_from(["£", "€", "$", "¥", "₹"]),
+    st.sampled_from([".", ","]),
+    st.sampled_from(["span", "b", "i"]),
+    st.booleans(),
+)
+@settings(deadline=None)
+def test_split_price_and_hidden_siblings(whole, cents, symbol, mark, tag, hidden):
+    price = f"{symbol}{whole}{mark}{cents:02}"
+    html = f"<p>{symbol}{whole}<{tag}>{mark}</{tag}>\n{cents:02}"
+    if hidden:
+        html += "<s hidden>999</s>"
+    assert extract_html_value(html + "</p>", "p") == price

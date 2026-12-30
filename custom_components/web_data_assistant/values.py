@@ -143,6 +143,10 @@ def _normalise_number(text: str, unit: str | None, fmt: str) -> str:
     text = " ".join(text.split()).replace("−", "-").replace("µ", "μ")
     unit = (unit or "").replace("µ", "μ")
     text = text.replace("º", "°")
+    if unit == "kWh" and text.endswith("kwh"):
+        text = text[:-3] + "kWh"
+    if unit == "km/h" and text.endswith("kph"):
+        text = text[:-3] + "km/h"
     if unit == "m³" and text.endswith("m3"):
         text = text[:-2] + "m³"
     if unit == "m²" and text.endswith("m2"):
@@ -231,7 +235,7 @@ def parse_number(value: Any, unit: str | None = None, fmt: str = "auto") -> int 
 
 
 _TOKEN = re.compile(
-    r"(?:−\s*|(?:^|(?<=[:=(]))\s*[+-]\s*|[+-])?(?:(?:US\$|[£$€¥₹]|(?<![A-Za-z])(?:GBP|USD|EUR|INR|JPY))\s*(?:[-+−]\s*)?)?(?:\d{1,3}(?:[ \u00a0\u202f]\d{3})+(?:[.,]\d+)?|\d+(?:[.,]\d+)*|[.,]\d+)(?:[eE][+-]?\d+)?(?:\s*p(?:/kWh)?(?![/\w]))?"
+    r"(?:(?<!\d)−\s*|(?:^|(?<=[:=(]))\s*[+-]\s*|(?<!\d)[+-])?(?:(?:US\$|[£$€¥₹]|(?<![A-Za-z])(?:GBP|USD|EUR|INR|JPY))\s*(?:[-+−]\s*)?)?(?:\d{1,3}(?:[ \u00a0\u202f]\d{3})+(?!\d)(?:[.,]\d+)?|\d+(?:[.,]\d+)*|[.,]\d+)(?:[eE][+-]?\d+)?(?:\s*p(?:/kWh)?(?![/\w]))?"
 )
 
 
@@ -296,6 +300,13 @@ def _timestamp(text: str, fmt: str, zone: tzinfo | None, repeated: str) -> datet
         return datetime.fromtimestamp(float(text) / (1000 if millis else 1), UTC)
     if re.match(r"^(?:[A-Za-z]{3}, )?\d{1,2} [A-Za-z]{3} \d{4} ", text):
         timestamp = parsedate_to_datetime(text)
+        if timestamp.tzinfo is None:
+            # email.utils returns naive times for both -0000 and unknown names.
+            suffix = re.split(r"\d{1,2}:\d\d(?::\d\d)?", text, maxsplit=1)[-1].strip()
+            if suffix == "-0000":
+                return timestamp.replace(tzinfo=UTC)
+            if suffix:
+                raise ValueError
     else:
         timestamp = datetime.fromisoformat(text)
     if timestamp.tzinfo is not None:
@@ -311,6 +322,13 @@ def _timestamp(text: str, fmt: str, zone: tzinfo | None, repeated: str) -> datet
     return local
 
 
+def round_reading(value: Any, decimals: int | None) -> Any:
+    """Return integral readings at zero precision in previews and polls."""
+    if decimals is None or type(value) not in (int, float):
+        return value
+    return round(value) if decimals == 0 else round(value, decimals)
+
+
 def convert_value(value: Any, config: WebDataEntityConfig, zone: tzinfo | None = None) -> Any:
     """Return a HA native value or a user-facing, data-free extraction error."""
     kind = config.value_type
@@ -323,19 +341,23 @@ def convert_value(value: Any, config: WebDataEntityConfig, zone: tzinfo | None =
         text = str(value).strip().casefold()
         on, off = switch_words(config)
         if config.word_match != "exact":
-
-            def matches(words):
-                return any(
-                    text.startswith(word)
-                    if config.word_match == "prefix"
-                    else re.search(r"(?<!\w)" + re.escape(word) + r"(?!\w)", text)
-                    for word in words
-                )
-
-            yes, no = matches(on), matches(off)
-            if yes == no:
+            # Match longer configured phrases before their component words.
+            # Unrecognised negation is ambiguous, not evidence for either state.
+            pattern = "|".join(re.escape(w) for w in sorted(on | off, key=len, reverse=True))
+            start = r"(?<!\w)" if config.word_match == "contains" else "^"
+            end = "" if config.word_match == "literal_prefix" else r"(?!\w)"
+            states = set()
+            cursor = 0
+            for match in re.finditer(start + "(?:" + pattern + ")" + end, text):
+                if re.search(r"(?:\bnot|\bnever|\bno|n['’]t)\s+$", text[cursor : match.start()]):
+                    raise ValueError("Choose explicit words for a negated on/off state.")
+                cursor = match.end()
+                states.add(match[0] in on)
+                if len(states) > 1:
+                    break
+            if len(states) != 1:
                 raise ValueError("The on/off words need to match exactly one state.")
-            text = "on" if yes else "off"
+            text = "on" if states.pop() else "off"
         if text in on:
             active = True
         elif text in off:

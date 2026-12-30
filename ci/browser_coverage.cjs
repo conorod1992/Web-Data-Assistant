@@ -57,6 +57,8 @@ async function run(staging) {
   // the same instrumented source files with the same original filenames.
   const tests = path.join(staging, "tests_frontend");
   fs.cpSync("tests_frontend", tests, { recursive: true });
+  fs.mkdirSync(path.join(staging, "tests"));
+  fs.copyFileSync("tests/reading_cases.json", path.join(staging, "tests/reading_cases.json"));
   // --require also runs in node:test's coordinator, which has no instrumented
   // modules. Load the hook only in the private copy of each actual test file.
   fs.copyFileSync("ci/node_coverage.cjs", path.join(staging, "node_coverage.cjs"));

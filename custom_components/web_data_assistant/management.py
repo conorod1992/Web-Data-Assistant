@@ -12,6 +12,7 @@ from homeassistant.components import websocket_api
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
+from homeassistant.util import dt as dt_util
 
 from .client import WebDataError
 from .const import (
@@ -297,10 +298,31 @@ def _source_changed(
     # Older clients omit the revision. Still protect them from a change that
     # takes place while the remote server is responding.
     revision = entry.modified_at.isoformat()
-    if (
-        hass.config_entries.async_get_entry(entry.entry_id) is not entry
-        or msg.setdefault("base_revision", revision) != revision
-    ):
+    base = msg.setdefault("base_revision", revision)
+    if base != revision and entry.state == ConfigEntryState.LOADED:
+        # Only bridge contiguous learning writes. Renames, HA options and
+        # other editors always break this chain, including during validation.
+        updates = entry.runtime_data.format_updates
+        learned = set()
+        seen = set()
+        while base in updates and base != revision and base not in seen:
+            seen.add(base)
+            base, keys = updates[base]
+            learned.update(keys)
+        if base == revision and msg.get(CONF_URL) == entry.data.get(CONF_URL):
+            stored = {
+                e.key: e for e in map(WebDataEntityConfig.from_dict, entry.data[CONF_ENTITIES])
+            }
+            for row in msg[CONF_ENTITIES]:
+                if row["key"] in learned and row.get("number_format", "auto") == "auto":
+                    current = WebDataEntityConfig.from_dict(row)
+                    previous = stored[current.key]
+                    if (
+                        replace(current, name=previous.name, number_format=previous.number_format)
+                        == previous
+                    ):
+                        row["number_format"] = previous.number_format
+    if hass.config_entries.async_get_entry(entry.entry_id) is not entry or base != revision:
         connection.send_error(
             msg["id"],
             "source_changed",
@@ -562,6 +584,8 @@ async def websocket_repair_entity(
     if _source_changed(hass, entry, connection, msg):
         return
     new_data = dict(entry.data)
+    # Other readings may have learned their number format during verification.
+    entities = list(entry.data[CONF_ENTITIES])
     entities[entity_index] = replacement
     new_data[CONF_ENTITIES] = entities
     if error := await _apply_change(hass, entry, data=new_data):
@@ -606,6 +630,13 @@ async def websocket_refresh_source(
         return
 
     coordinator: WebDataCoordinator = entry.runtime_data
+    if coordinator.retry_at:
+        if coordinator.manual_retry_at and coordinator.manual_retry_at > dt_util.utcnow():
+            connection.send_error(
+                msg["id"], "retry_later", "Please wait 30 seconds before trying again."
+            )
+            return
+        coordinator.retry_at = None
     # A user action needs a completed sample. async_request_refresh may only
     # enqueue one and return the previous snapshot during the cooldown.
     await coordinator.async_refresh()

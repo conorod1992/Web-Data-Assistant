@@ -63,6 +63,10 @@ class WebDataCoordinator(DataUpdateCoordinator[ExtractionResult]):
             )
         )
         self.retry_at: datetime | None = None
+        self.manual_retry_at: datetime | None = None
+        # A chain of revisions caused solely by number-format learning.
+        # Each reading learns at most once in this coordinator's lifetime.
+        self.format_updates: dict[str, tuple[str, set[str]]] = {}
         self._limited = 0
         self._interval = timedelta(minutes=max(1, interval_minutes))
         super().__init__(
@@ -132,7 +136,7 @@ class WebDataCoordinator(DataUpdateCoordinator[ExtractionResult]):
         if self.retry_at and now < self.retry_at:
             self.update_interval = self.retry_at - now
             raise UpdateFailed(self.last_source_error)
-        self.retry_at = None
+        self.retry_at = self.manual_retry_at = None
         self.update_interval = self._interval
         self.last_checked = now
         original = self.entry.data
@@ -159,13 +163,18 @@ class WebDataCoordinator(DataUpdateCoordinator[ExtractionResult]):
                 self._limited += 1
                 delay = min(self._interval * 2 ** min(self._limited, 10), timedelta(hours=24))
                 self.update_interval = max(
-                    self._interval, delay, timedelta(seconds=err.retry_after or 0)
+                    self._interval, delay, timedelta(seconds=min(err.retry_after or 0, 86400))
                 )
                 self.retry_at = dt_util.utcnow() + self.update_interval
+                self.manual_retry_at = dt_util.utcnow() + timedelta(seconds=30)
             else:
                 self._limited = 0
             self._failures += 1
-            self._set_issue("source_down", self._failures >= 3)
+            self._set_issue(
+                "source_down",
+                self._failures >= 3
+                or bool(self.retry_at and self.update_interval >= timedelta(days=1)),
+            )
             # HA suppresses listener updates on consecutive failures. Publish
             # a changed reason while keeping identical failures quiet.
             changed = not self.last_update_success and self.last_source_error != str(err)
@@ -215,9 +224,12 @@ class WebDataCoordinator(DataUpdateCoordinator[ExtractionResult]):
                 else row
                 for row in original[CONF_ENTITIES]
             ]
+            before = self.entry.modified_at.isoformat()
             self.hass.config_entries.async_update_entry(
                 self.entry, data={**original, CONF_ENTITIES: rows}
             )
+            after = self.entry.modified_at.isoformat()
+            self.format_updates[before] = (after, set(result.number_formats))
         return self._checked(result)
 
     def value_for(self, key: str) -> Any | None:

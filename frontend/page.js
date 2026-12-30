@@ -88,6 +88,10 @@ function matchMode(p, row, repair = false) {
         p.touch();
       },
     )}
+    ${row.operation && !row.attribute ? check("Include hidden matches", !!row.include_hidden, (value) => {
+      row.include_hidden = value;
+      p.touch();
+    }) : nothing}
     <small
       >${repair ? "Flexible keeps this index as matches are added or removed." : "Choose First for a changing list such as headlines. Strict stops if the match count changes. Flexible keeps the selected index."}</small
     >`;
@@ -151,7 +155,7 @@ export async function searchPage(p, d, embedded = false) {
       : embedded
         ? "No JSON blocks or supported attributes were found."
         : "That text was not found in the page response. Try a shorter phrase or look for embedded data.";
-    if (d.matches.length === 1 && !d.hasPendingEdits) choose(p, d, d.matches[0]);
+    if (d.matches.length === 1 && !d.matches[0].hidden && !d.hasPendingEdits) choose(p, d, d.matches[0]);
   } catch (e) {
     if (id === d.seq) d.error = e.message || "Unable to search the page.";
   } finally {
@@ -215,7 +219,7 @@ export function pageView(p, d) {
                       class=${d.selected === m ? "match active" : "match"}
                       @click=${() => choose(p, d, m)}
                     >
-                      <strong>${m.text}</strong><span>${m.context}</span>
+                      <strong>${m.text}</strong><span>${m.hidden ? "Hidden on the page · " : ""}${m.context}</span>
                     </button>`,
                 )}
             </div>`
