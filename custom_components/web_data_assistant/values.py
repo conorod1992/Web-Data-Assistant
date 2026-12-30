@@ -355,7 +355,7 @@ def convert_value(value: Any, config: WebDataEntityConfig, zone: tzinfo | None =
             cursor = 0
             for match in re.finditer(start + "(?:" + pattern + ")" + end, text):
                 if re.search(
-                    r"(?:\bnot|\bnever|\bno|n['’]t)\s+(?:(?:currently|yet|presently)\s+)?$",
+                    r"(?:\bnot|\bnever|\bno|n['’]t)\s+(?:(?:currently|yet|presently|fully|longer|completely|normally)\s+)?$",
                     text[cursor : match.start()],
                 ):
                     raise ValueError("Choose explicit words for a negated on/off state.")

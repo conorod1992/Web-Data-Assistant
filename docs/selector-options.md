@@ -6,6 +6,8 @@ Choose **Add a web sensor → Full editor → Web page**. Use **Open page** to i
 
 HA parses the original HTTP response. Text search skips scripts, styles and templates. Visible results appear first, with hidden matches labelled. It normalises whitespace and looks for the smallest matching element, including text split across tags. It stops after 50 results.
 
+An inline fragment beginning with a dot or comma immediately followed by digits can continue a number in the preceding element. For example, `Price: £12` and `.99` become `Price: £12.99`. A space after a comma in `Dec 29, 2026` stays in place. Across neighbouring paragraphs, list items or table cells, a whole price such as `£12` can join an isolated two-digit fraction such as `.99`. Check the preview when separate fields look like parts of a price.
+
 If a browser displays text that is absent from the returned HTML, try **Look for hidden data**. This can extract `application/json` or `application/ld+json` scripts and selected attributes such as `href`, `src`, `content`, `datetime` or `value`. Password and hidden inputs are omitted from automatic input discovery. Check the actual selected value before saving it. A link can contain private information.
 
 For JSON arrays in script blocks, **Use an embedded list** lets you select items by content. For example, when a result has the path `/offers/0/price`, choose `/offers` for the array and `/price` for the return field. Use **Exactly one** with a filter on `/name` to follow the same offer across reordering. The script’s own selector and index still identify the block.

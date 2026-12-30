@@ -121,6 +121,13 @@ def test_retry_values():
     for offset, expected in ((-299, 0), (-2, 0), (0, 0), (1, 1), (60, 60), (86401, 86400)):
         assert retry_seconds(str(int(now.timestamp()) + offset), fractional) == expected
     assert retry_seconds("0", fractional) == 0
+    for scale in (1, 1000):
+        for offset, expected in [(-86400, 0), (-301, 0), (0, 0), (60, 60), (86401, 86400)]:
+            timestamp = (int(now.timestamp()) + offset) * scale
+            assert retry_seconds(str(timestamp), fractional) == expected
+    assert retry_seconds(str(int(fractional.timestamp() * 1000) + 1), fractional) == 1
+    assert retry_seconds("120000", now) == 86400
+    assert retry_seconds("Mon, 28 Dec 2026 23:59:59 GMT", now) == 0
 
     assert retry_seconds(str(int(now.timestamp()) + 500), now) == 500
     assert retry_seconds("9999999999", now) == 86400

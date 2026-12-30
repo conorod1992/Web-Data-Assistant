@@ -122,10 +122,12 @@ def retry_seconds(value: str, now: datetime) -> int | None:
     try:
         if value.isascii() and value.isdigit():
             seconds = int(value)
-            # Some APIs incorrectly send a Unix reset time instead of a delay.
-            delta = seconds - now.timestamp()
-            if -300 <= delta <= 86400:
-                return max(0, ceil(delta))
+            # Some APIs send an absolute reset time. Only interpret plausible
+            # timestamps (2000 through 2099) in seconds or milliseconds.
+            if 946684800000 <= seconds < 4102444800000:
+                seconds = seconds / 1000
+            if 946684800 <= seconds < 4102444800:
+                return max(0, min(ceil(seconds - now.timestamp()), 86400))
             return min(seconds, 86400)
         date = parsedate_to_datetime(value)
         return max(0, min(ceil((date - now).total_seconds()), 86400))

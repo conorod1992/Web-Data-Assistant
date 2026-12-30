@@ -92,6 +92,14 @@ async def verify_upgrade(hass, url, initial):
                                 "number_format": "decimal_dot",
                             },
                             {
+                                "key": "degrees",
+                                "name": "Split temperature",
+                                "selector": "#degrees",
+                                "value_type": "number",
+                                "unit": "°C",
+                                "number_format": "decimal_dot",
+                            },
+                            {
                                 "key": "hidden_count",
                                 "name": "Offers",
                                 "selector": "aside b",
@@ -150,7 +158,7 @@ async def verify_upgrade(hass, url, initial):
             price = registry.async_get_entity_id("sensor", DOMAIN, price_key)
             assert hass.states.get(price).state == "12.99"
             extras.add(price_key)
-            for name, value in (("hidden_count", "2"), ("mixed_sum", "15")):
+            for name, value in (("hidden_count", "2"), ("mixed_sum", "15"), ("degrees", "14.6")):
                 uid = f"{entry.entry_id}_{name}"
                 eid = registry.async_get_entity_id("sensor", DOMAIN, uid)
                 assert hass.states.get(eid).state == value

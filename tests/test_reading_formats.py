@@ -426,9 +426,19 @@ def test_shared_number_choices(case):
         ("<div>€12</div><div>,99</div>", "€12,99"),
         ("<div>£12</div><div>.99 extra</div>", "£12 .99 extra"),
         ("<div>Room 1.</div><div>21 °C</div>", "Room 1. 21 °C"),
-        ("<li>£12</li><li>.99</li>", "£12 .99"),
-        ("<td>£12</td><td>.99</td>", "£12 .99"),
-        ("<p>£12</p><p>.99</p>", "£12 .99"),
+        ("<li>£12</li><li>.99</li>", "£12.99"),
+        ("<td>£12</td><td>.99</td>", "£12.99"),
+        ("<p>£12</p><p>.99</p>", "£12.99"),
+        ("<div>£12</div><span>.99</span>", "£12.99"),
+        ("<span>£12</span><div>.99</div>", "£12.99"),
+        ("<p>£12</p><p>.99 extra</p>", "£12 .99 extra"),
+        ("<td>12</td><td>.99</td>", "12 .99"),
+        ("<tr><td>£12</td></tr><tr><td>.99</td></tr>", "£12 .99"),
+        ("<li>£12</li><li></li><li>.99</li>", "£12 .99"),
+        ("<p>12</p><p>99</p>", "12 99"),
+        ("<p>£12</p><li>.99</li>", "£12 .99"),
+        ("<b>14</b><br><span>.6 °C</span>", "14.6 °C"),
+        ("Room 1<br>.25 kg", "Room 1 .25 kg"),
         ("12<span>.</span>\n99", "12.99"),
         ("12, <b>99 €</b>", "12,99 €"),
         ("12,\n99 €", "12,99 €"),
@@ -509,3 +519,70 @@ def test_separated_date_and_stock_count_keep_their_types():
         "price": 4,
         "stock": 8,
     }
+
+
+@pytest.mark.parametrize("custom", [False, True])
+@pytest.mark.parametrize(
+    "phrase",
+    ["Not fully open", "No longer open", "Not completely closed", "Not normally available"],
+)
+def test_negated_phrases_need_explicit_mappings(phrase, custom):
+    row = Entity(
+        "x",
+        "X",
+        value_type="binary",
+        word_match="contains",
+        custom_words_only=custom,
+        on_words=["open", "available"],
+        off_words=["closed"],
+    )
+    with pytest.raises(ValueError):
+        convert_value(phrase, row)
+    assert convert_value("Fully open", row) is True
+    assert convert_value("Normally available", row) is True
+    row.off_words.append(phrase)
+    assert convert_value("Status: " + phrase, row) is False
+
+
+@pytest.mark.parametrize("gap", ["", " ", "\n", "\t", "&nbsp;"])
+@pytest.mark.parametrize(
+    ("pieces", "unit", "fmt", "index", "expected"),
+    [
+        (["14", ".6 °C"], "°C", "auto", None, 14.6),
+        (["14", ",6 °C"], "°C", "auto", None, 14.6),
+        (["4", ".5 %"], "%", "auto", None, 4.5),
+        (["-£5", ".99"], "GBP", "auto", None, -5.99),
+        (["£1", ",049", ".99"], "GBP", "decimal_dot", None, 1049.99),
+        (["€1", ".049", ",99"], "EUR", "decimal_comma", None, 1049.99),
+        (["Price: £12", ".99"], "GBP", "auto", 0, 12.99),
+        (["Was £18, now £12", ".99 each"], "GBP", "auto", 1, 12.99),
+        (["+9", ".123 kWh"], "kWh", "decimal_dot", None, 9.123),
+        (["−0", ".0001"], None, "auto", None, -0.0001),
+        (["2", ",345"], None, "decimal_dot", None, 2345),
+    ],
+)
+def test_split_readings_from_search_to_saved_poll(pieces, unit, fmt, index, expected, gap):
+    raw = "".join(pieces)
+    html = (
+        '<section id="reading">'
+        + gap.join(f"<span><b>{p}</b></span>" for p in pieces)
+        + "</section>"
+    )
+    (match,) = find_html_text_matches(html, raw)
+    assert match.text == raw
+    preview = preview_html_selector(html, match.selector, match.index)
+    assert preview["text"] == raw
+    row = Entity(
+        "x",
+        "X",
+        selector=match.selector,
+        index=match.index,
+        expected_match_count=preview["match_count"],
+        value_type="number",
+        unit=unit,
+        number_index=index,
+        number_format=fmt,
+    )
+    assert convert_value(preview["text"], row) == expected
+    saved = Entity.from_dict(row.as_dict())
+    assert extract_html_entities(html, [saved]).values == {"x": expected}

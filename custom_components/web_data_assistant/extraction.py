@@ -203,19 +203,39 @@ def _visible_targets(matches: list[Tag]) -> list[Tag]:
     return visible
 
 
-# Ordinary whitespace may separate inline price fragments. A structural break
-# must survive until joining is finished, even next to punctuation.
-_BREAK = object()
-_LINE = object()
-_DIV = object()
-_DIV_END = object()
-_WHOLE_PRICE = re.compile(r"[£€$¥₹]\s*\d+(?:[.,]\d{3})*")
+class _Boundary:
+    """A structural break between text runs, distinct from formatting whitespace."""
+
+
+_BREAK = _Boundary()
+_LINE = _Boundary()
+# Preserve the kind and direction of structural boundaries. Price fragments
+# may occupy sibling blocks, but must never jump over a row or list.
+_EDGES = {name: (_Boundary(), _Boundary()) for name in ("div", "p", "li", "td", "th")}
+_DEFAULT_EDGES = (_BREAK, _BREAK)
+_ENDS = {end: start for start, end in _EDGES.values()}
+_DIV, _DIV_END = _EDGES["div"]
+_WHOLE_PRICE = re.compile(r"[+−-]?\s*[£€$¥₹]\s*[+−-]?\s*\d+(?:[.,]\d{3})*")
 _FRACTION = re.compile(r"[.,]\d{2}")
+_CONTINUATION = re.compile(r"[.,]\d")
+_LINE_NUMBER = re.compile(r"[+−-]?\d+(?:[.,]\d{3})*")
 
 
 def _inline_text(parts: list[str]) -> str:
-    """Preserve punctuation unless the complete fragments establish a price."""
-    text = _normalise_text("".join(parts))
+    """Only close a gap before a decimal or grouping mark attached to digits."""
+    joined = []
+    previous = None
+    for part in parts:
+        right = part.lstrip()
+        if right:
+            if previous is not None and _CONTINUATION.match(right):
+                left = joined[previous].rstrip()
+                if left[-1].isdigit():
+                    joined[previous:] = [left]
+                    part = right
+            previous = len(joined)
+        joined.append(part)
+    text = _normalise_text("".join(joined))
     # A standalone decimal dot with the fractional digits in the next node
     # (12<span>.</span> followed by a newline and 99) is also unambiguous.
     if "." in parts and re.fullmatch(r"\d+ ?\. ?\d{2}", text):
@@ -230,7 +250,7 @@ def _inline_text(parts: list[str]) -> str:
     return re.sub(r"^(\d[\d.]*) ?([.,]) ?(\d{2} ?[£€$¥₹])$", r"\1\2\3", text)
 
 
-def _joined_text(chunks: list) -> str:
+def _joined_text(chunks: list[str | _Boundary]) -> str:
     """Process inline runs first. Preserve hard boundaries between unrelated items."""
     parts = []
     runs = []
@@ -243,14 +263,18 @@ def _joined_text(chunks: list) -> str:
             boundaries.append(chunk)
             parts = []
     runs.append(_inline_text(parts))
-    # Only a complete currency amount followed by an isolated fraction
-    # qualifies across a line break or adjacent divs. Never cross cells.
+    # A line break can split a measurement. Across blocks, require a
+    # currency and a fraction alone. Keep unrelated cells and rows apart.
     for i, boundary in enumerate(boundaries):
+        start = i
         if boundary is _LINE:
-            start = i
-        elif boundary is _DIV and i and boundaries[i - 1] is _DIV_END and not runs[i]:
+            if _LINE_NUMBER.fullmatch(runs[i]) and _CONTINUATION.match(runs[i + 1]):
+                runs[i] += runs[i + 1]
+                runs[i + 1] = ""
+                continue
+        elif i and not runs[i] and _ENDS.get(boundaries[i - 1]) is boundary:
             start = i - 1
-        else:
+        elif boundary is not _DIV and boundary is not _DIV_END:
             continue
         if _WHOLE_PRICE.fullmatch(runs[start]) and _FRACTION.fullmatch(runs[i + 1]):
             runs[start] += runs[i + 1]
@@ -272,7 +296,7 @@ def _visible_text(tag: Tag) -> str:
     pending = list(reversed(tag.contents))
     while pending:
         child = pending.pop()
-        if child is _BREAK or child is _DIV_END:
+        if isinstance(child, _Boundary):
             chunks.append(child)
         elif isinstance(child, Tag):
             if _hidden(child):
@@ -280,9 +304,9 @@ def _visible_text(tag: Tag) -> str:
             if child.name == "br":
                 chunks.append(_LINE)
             elif child.name in _TEXT_BREAKS:
-                boundary = _DIV if child.name == "div" else _BREAK
-                chunks.append(boundary)
-                pending.append(_DIV_END if child.name == "div" else _BREAK)
+                start, end = _EDGES.get(child.name, _DEFAULT_EDGES)
+                chunks.append(start)
+                pending.append(end)
             pending.extend(reversed(child.contents))
         elif type(child) is NavigableString:
             chunks.append(str(child))
@@ -326,8 +350,8 @@ def _smallest_text_matches(soup: BeautifulSoup, search_text: str) -> list[Tag]:
                 if tag.name == "br":
                     parts.append(_LINE)
                 elif tag.name in _TEXT_BREAKS:
-                    boundary = _DIV if tag.name == "div" else _BREAK
-                    parts.extend([boundary, *chunks, _DIV_END if tag.name == "div" else _BREAK])
+                    start, end = _EDGES.get(tag.name, _DEFAULT_EDGES)
+                    parts.extend([start, *chunks, end])
                 else:
                     parts.extend(chunks)
         elif type(child) is NavigableString and not matched and tag is not soup:
