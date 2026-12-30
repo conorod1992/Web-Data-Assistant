@@ -395,7 +395,7 @@ class WebDataAssistantPanel extends LitElement {
       this.draft.saveError = "";
       this.draft.saveCode = "";
       this.draft.sample = null;
-      this.draft.revision = (this.draft.revision || 0) + 1;
+      this.draft.revision++;
     }
     this.requestUpdate();
   }

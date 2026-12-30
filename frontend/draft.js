@@ -171,6 +171,7 @@ export class Draft {
       long_text_policy: config.long_text_policy || "truncate",
     };
     this.seq = 0;
+    this.revision = 0;
     this.resetResults();
     if (mode !== "repair") this.loadStored();
     this.initial = this.snapshot();
@@ -188,7 +189,7 @@ export class Draft {
 
   resetResults() {
     this.seq++;
-    this.revision = (this.revision || 0) + 1;
+    this.revision++;
     this.loading = false;
     this.discovering = false;
     this.error = this.status = this.saveError = this.filter = this.search = this.requestError = "";
