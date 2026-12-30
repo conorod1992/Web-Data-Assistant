@@ -85,6 +85,7 @@ test("on and off use whole phrases, multiple labels and exact user input", async
   await field(panel, "Other words for on").press("Enter");
   await field(panel, "Other words for on").pressSequentially("Open, come in");
   await field(panel, "Other words for off").fill("Back later");
+  await field(panel, "Use only my words").check();
   await button(panel, "Check readings").click();
   await button(panel, "Back").click();
   await options(panel);
@@ -95,6 +96,7 @@ test("on and off use whole phrases, multiple labels and exact user input", async
     value_type: "binary",
     on_words: ["Open now", "Open, come in"],
     off_words: ["Back later"],
+    custom_words_only: true,
   });
 });
 
@@ -440,6 +442,13 @@ test("whole numeric readings still reject a second copy of the same selection", 
   await button(p, "Find matches").click();
   await expect(p.locator(".match").first()).toContainText("Hidden on the page");
   await p.locator(".match").first().click();
+  const mode = field(p, "When the list changes").first();
+  await mode.selectOption("first");
+  await expect(field(p, "Include hidden matches")).toBeChecked();
+  await field(p, "Include hidden matches").uncheck();
+  await mode.selectOption("last");
+  await expect(field(p, "Include hidden matches")).not.toBeChecked();
+  await mode.selectOption("flexible");
   await field(p, "New sensor name").fill("Offer");
   await field(p, "Value type").first().selectOption("number");
   await button(p, "Save changes").click();

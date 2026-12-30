@@ -140,6 +140,7 @@ ENTITY_SCHEMA = vol.Schema(
         vol.Optional("number_index"): vol.All(int, vol.Range(min=0, max=99)),
         vol.Optional("pence"): bool,
         vol.Optional("decimals"): vol.All(int, vol.Range(min=0, max=12)),
+        vol.Optional("custom_words_only"): bool,
         vol.Optional("word_match"): vol.In(("exact", "prefix", "literal_prefix", "contains")),
         vol.Optional("repeated_hour"): vol.In(("first", "second", "reject")),
         vol.Optional("number_format"): vol.In(NUMBER_FORMATS),
@@ -297,7 +298,12 @@ def _validate_settings(source_type: str, config: WebDataEntityConfig) -> None:
         config.number_index is not None or config.decimals is not None
     ) and config.value_type != VALUE_NUMBER:
         raise ValueError("Choose Number for extraction or rounding.")
-    if config.on_words or config.off_words or config.word_match != "exact":
+    if (
+        config.custom_words_only
+        or config.on_words
+        or config.off_words
+        or config.word_match != "exact"
+    ):
         if config.value_type not in (VALUE_BOOLEAN, VALUE_BINARY):
             raise ValueError("Custom words require an on/off reading.")
         switch_words(config)

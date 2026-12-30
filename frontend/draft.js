@@ -130,6 +130,7 @@ export function asEntity(row) {
     item.device_class = row.device_class;
   }
   if (value_type === "binary" || value_type === "boolean") {
+    if (row.custom_words_only) item.custom_words_only = true;
     if (row.word_match && row.word_match !== "exact") item.word_match = row.word_match;
     for (const key of ["on_words", "off_words"]) {
       const words = (row[key] || []).map((s) => s.trim()).filter(Boolean);

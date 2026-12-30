@@ -9,6 +9,7 @@ from yarl import URL
 from custom_components.web_data_assistant.client import (
     WebDataClient,
     WebDataConnectionError,
+    WebDataRedirectAuthError,
     redirect_target,
     retry_seconds,
 )
@@ -116,6 +117,10 @@ def test_retry_values():
     assert retry_seconds("Tue, 29 Dec 2026 01:00:00 GMT", now) == 3600
     assert retry_seconds("invalid", now) is None
     assert retry_seconds("60", now) == 60
+    fractional = now.replace(microsecond=500000)
+    for offset, expected in ((-299, 0), (-2, 0), (0, 0), (1, 1), (60, 60), (86401, 86400)):
+        assert retry_seconds(str(int(now.timestamp()) + offset), fractional) == expected
+    assert retry_seconds("0", fractional) == 0
 
     assert retry_seconds(str(int(now.timestamp()) + 500), now) == 500
     assert retry_seconds("9999999999", now) == 86400
@@ -181,3 +186,40 @@ async def test_post_redirect_becomes_public_get(hass, aiohttp_server, socket_ena
         headers={"Authorization": "secret"},
     )
     assert result.text == "done"
+
+
+@pytest.mark.parametrize("status", [401, 403])
+async def test_redirect_denial_advice_depends_on_actual_removal(
+    hass, aiohttp_server, socket_enabled, status
+):
+    async def end(req):
+        assert "X-Api-Key" not in req.headers and "Authorization" not in req.headers
+        return web.Response(status=status)
+
+    async def hop(req):
+        raise web.HTTPFound("/secret?key=private")
+
+    other = web.Application()
+    other.router.add_get("/hop", hop)
+    other.router.add_get("/secret", end)
+    remote = await aiohttp_server(other)
+
+    async def start(req):
+        raise web.HTTPFound(str(remote.make_url("/hop")))
+
+    app = web.Application()
+    app.router.add_get("/start", start)
+    source = await aiohttp_server(app)
+    url = source.make_url("/start")
+    client = WebDataClient(hass)
+    for origin, headers in [
+        (url, {"X-Api-Key": "key"}),
+        (url.with_user("user").with_password("token"), {}),
+    ]:
+        with pytest.raises(WebDataRedirectAuthError) as err:
+            await client.async_fetch(str(origin), headers=headers)
+        assert err.value.status == status and str(remote.make_url("/").origin()) in str(err.value)
+        assert all(x not in str(err.value) for x in ("secret", "private", "token"))
+    with pytest.raises(WebDataConnectionError) as err:
+        await client.async_fetch(str(url), headers={"Accept": "application/json"}, etag="cached")
+    assert type(err.value) is WebDataConnectionError

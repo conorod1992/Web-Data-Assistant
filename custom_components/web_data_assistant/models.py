@@ -42,6 +42,7 @@ class WebDataEntityConfig:
     pence: bool = False
     decimals: int | None = None
     word_match: str = "exact"
+    custom_words_only: bool = False
     repeated_hour: str = "first"
     number_format: str = "auto"
     on_words: list[str] = field(default_factory=list)
@@ -89,6 +90,7 @@ class WebDataEntityConfig:
             pence=data.get("pence", False),
             decimals=data.get("decimals"),
             word_match=data.get("word_match", "exact"),
+            custom_words_only=data.get("custom_words_only", False),
             repeated_hour=data.get("repeated_hour", "first"),
             number_format=data.get("number_format", "auto"),
             on_words=list(data.get("on_words", [])),
@@ -138,6 +140,8 @@ class WebDataEntityConfig:
             data["pence"] = self.pence
         if self.decimals is not None:
             data["decimals"] = self.decimals
+        if self.custom_words_only:
+            data["custom_words_only"] = True
         if self.word_match != "exact":
             data["word_match"] = self.word_match
         if self.repeated_hour != "first":

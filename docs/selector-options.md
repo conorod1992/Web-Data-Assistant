@@ -4,7 +4,7 @@ Choose **Add a web sensor → Full editor → Web page**. Use **Open page** to i
 
 ## Which elements does HA read?
 
-HA parses the original HTTP response. Text search ignores scripts, styles, templates and other hidden document sections. It normalises whitespace and looks for the smallest matching element, including text split across tags. It stops after 50 results.
+HA parses the original HTTP response. Text search skips scripts, styles and templates. Visible results appear first, with hidden matches labelled. It normalises whitespace and looks for the smallest matching element, including text split across tags. It stops after 50 results.
 
 If a browser displays text that is absent from the returned HTML, try **Look for hidden data**. This can extract `application/json` or `application/ld+json` scripts and selected attributes such as `href`, `src`, `content`, `datetime` or `value`. Password and hidden inputs are omitted from automatic input discovery. Check the actual selected value before saving it. A link can contain private information.
 
@@ -24,7 +24,7 @@ These ratings describe one response. Even an ID can change. Selectors favour esc
 
 ### When the list changes
 
-Strict and Flexible keep the original HTML indices, including hidden elements. Direct selections continue reading their target if it becomes hidden. Hidden children are excluded from the selected text. List operations on text skip hidden targets unless you select **Include hidden matches**. Explicit attribute and embedded JSON readings still use the original HTML, even inside hidden sections.
+Strict and Flexible keep the original HTML indices, including hidden elements. Direct selections continue reading their target if it becomes hidden. Hidden children are excluded from the selected text. List operations on text skip hidden targets unless you select **Include hidden matches**. A genuine empty list has a count of zero. If all matches are hidden, visible-only lists report an error so you can review the selection. Existing 0.7.0 lists keep their previous behaviour after upgrade. Explicit attribute and embedded JSON readings still use the original HTML, even inside hidden sections.
 
 For a page containing `<ul id="news">` with links in each list item, test `#news li a`. The match index starts at zero.
 

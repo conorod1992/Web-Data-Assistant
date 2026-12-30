@@ -63,7 +63,7 @@ export function numberExample(locale) {
 // Keep this ordered selection in sync with _TOKEN in values.py.
 export function numbersIn(text) {
   const tokens = String(text).slice(0, 4096 + 256).matchAll(
-    /(?:(?<!\d)−\s*|(?:^|(?<=[:=(]))\s*[+-]\s*|(?<!\d)[+-])?(?:(?:US\$|[£$€¥₹]|(?<![A-Za-z])(?:GBP|USD|EUR|INR|JPY))\s*(?:[-+−]\s*)?)?(?:\d{1,3}(?:[ \u00a0\u202f]\d{3})+(?!\d)(?:[.,]\d+)?|\d+(?:[.,]\d+)*|[.,]\d+)(?:[eE][+-]?\d+)?(?:\s*p(?:\/kWh)?(?![\/\w]))?/g,
+    /(?:(?<!\d)−\s*|(?:^|(?<=[:=(]))\s*[+-]\s*|(?<![\p{L}\p{N}_])-|(?<!\d)\+)?(?:(?:US\$|[£$€¥₹]|(?<![A-Za-z])(?:GBP|USD|EUR|INR|JPY))\s*(?:[-+−]\s*)?)?(?:\d{1,3}(?:[ \u00a0\u202f]\d{3})+(?!\d)(?:[.,]\d+)?|\d+(?:[.,]\d+)*|[.,]\d+)(?:[eE][+-]?\d+)?(?:\s*p(?:\/kWh)?(?![\/\w]))?/gu,
   );
   return Array.from(tokens).filter((token) => token.index < 4096).map((token) => token[0].trim());
 }

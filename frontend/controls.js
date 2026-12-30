@@ -437,10 +437,10 @@ export function settings(p, row, kind = "json") {
       type === "binary" || type === "boolean"
         ? html`<div class="stack">
             ${select("Match words by", row.word_match || "exact", { exact: "Exactly matches", prefix: "Starts with a whole word", literal_prefix: "Starts with any text", contains: "Contains whole words" }, (v) => set("word_match", v))}
-            <small
-              >Open, yes and on already work, as do closed, no and off. Add other labels exactly as they
-              appear, one per line. Capitalisation doesn’t matter.</small
-            >
+            ${check("Use only my words", row.custom_words_only, (v) => set("custom_words_only", v))}
+            <small>${row.custom_words_only
+              ? "Enter at least one phrase for each state, one per line. Standard words are ignored."
+              : "Open, yes and on already work, as do closed, no and off. Add other labels exactly as they appear, one per line. Capitalisation doesn’t matter."}</small>
             ${["on", "off"].map((side) => {
               const key = side + "_words";
               const label = "Other words for " + side;

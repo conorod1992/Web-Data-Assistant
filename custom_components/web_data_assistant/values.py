@@ -235,7 +235,7 @@ def parse_number(value: Any, unit: str | None = None, fmt: str = "auto") -> int 
 
 
 _TOKEN = re.compile(
-    r"(?:(?<!\d)−\s*|(?:^|(?<=[:=(]))\s*[+-]\s*|(?<!\d)[+-])?(?:(?:US\$|[£$€¥₹]|(?<![A-Za-z])(?:GBP|USD|EUR|INR|JPY))\s*(?:[-+−]\s*)?)?(?:\d{1,3}(?:[ \u00a0\u202f]\d{3})+(?!\d)(?:[.,]\d+)?|\d+(?:[.,]\d+)*|[.,]\d+)(?:[eE][+-]?\d+)?(?:\s*p(?:/kWh)?(?![/\w]))?"
+    r"(?:(?<!\d)−\s*|(?:^|(?<=[:=(]))\s*[+-]\s*|(?<!\w)-|(?<!\d)\+)?(?:(?:US\$|[£$€¥₹]|(?<![A-Za-z])(?:GBP|USD|EUR|INR|JPY))\s*(?:[-+−]\s*)?)?(?:\d{1,3}(?:[ \u00a0\u202f]\d{3})+(?!\d)(?:[.,]\d+)?|\d+(?:[.,]\d+)*|[.,]\d+)(?:[eE][+-]?\d+)?(?:\s*p(?:/kWh)?(?![/\w]))?"
 )
 
 
@@ -267,8 +267,13 @@ def read_number(value: Any, config: WebDataEntityConfig, fmt: str) -> int | floa
 
 def switch_words(config: WebDataEntityConfig) -> tuple[set[str], set[str]]:
     """Combine the built-in words with custom labels and reject collisions."""
-    on = _ON.union(word.strip().casefold() for word in config.on_words)
-    off = _OFF.union(word.strip().casefold() for word in config.off_words)
+    on = {word.strip().casefold() for word in config.on_words}
+    off = {word.strip().casefold() for word in config.off_words}
+    if not config.custom_words_only:
+        on.update(_ON)
+        off.update(_OFF)
+    elif not on or not off:
+        raise ValueError("Enter at least one word for each state or include the standard words.")
     if on & off or "" in on or "" in off:
         raise ValueError("Choose different, non-empty words for on and off.")
     return on, off
@@ -349,7 +354,10 @@ def convert_value(value: Any, config: WebDataEntityConfig, zone: tzinfo | None =
             states = set()
             cursor = 0
             for match in re.finditer(start + "(?:" + pattern + ")" + end, text):
-                if re.search(r"(?:\bnot|\bnever|\bno|n['’]t)\s+$", text[cursor : match.start()]):
+                if re.search(
+                    r"(?:\bnot|\bnever|\bno|n['’]t)\s+(?:(?:currently|yet|presently)\s+)?$",
+                    text[cursor : match.start()],
+                ):
                     raise ValueError("Choose explicit words for a negated on/off state.")
                 cursor = match.end()
                 states.add(match[0] in on)
@@ -357,8 +365,8 @@ def convert_value(value: Any, config: WebDataEntityConfig, zone: tzinfo | None =
                     break
             if len(states) != 1:
                 raise ValueError("The on/off words need to match exactly one state.")
-            text = "on" if states.pop() else "off"
-        if text in on:
+            active = states.pop()
+        elif text in on:
             active = True
         elif text in off:
             active = False

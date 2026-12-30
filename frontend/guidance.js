@@ -151,6 +151,8 @@ const remedies = new Map([
 ]);
 export function advice(reason, code) {
   if (code === "boolean") code = "binary";
+  if (/^Redirected request denied \(HTTP 40[13]\)/.test(reason))
+    return "After a redirect, private details stayed with the original site. Verify the destination in Technical details and enter the final address directly.";
   if (/^Unsafe redirect blocked\. Destination origin: https?:\/\/[^\s/?#@]+$/.test(reason))
     return reason + " — check the final address before reconnecting.";
   if (/^(unsafe redirect|too many redirects)/i.test(reason))

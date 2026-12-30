@@ -522,3 +522,48 @@ async def test_moving_a_reading_does_not_inherit_the_previous_paths_format(hass,
         )
         assert entry.data["entities"][0]["number_format"] == "decimal_comma"
         assert state(hass, entry).state == "2.5"
+
+
+async def test_migration_preserves_user_choices_and_skips_newer_versions(hass):
+    from custom_components.web_data_assistant import async_migrate_entry
+
+    rows = [
+        {"selector": "b", "operation": "first", "include_hidden": False},
+        {"selector": "b", "operation": "count"},
+        {"selector": "input", "operation": "first", "attribute": "value"},
+        {"selector": "script", "operation": "count", "embedded_path": ""},
+        {"selector": "h1"},
+    ]
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        version=1,
+        minor_version=1,
+        data=definition(source_type="scrape", entities=rows),
+    )
+    entry.add_to_hass(hass)
+    assert await async_migrate_entry(hass, entry)
+    assert entry.minor_version == 2
+    assert entry.data["entities"] == [rows[0], dict(rows[1], include_hidden=True), *rows[2:]]
+    assert await async_migrate_entry(hass, entry)
+    assert not await async_migrate_entry(hass, MockConfigEntry(domain=DOMAIN, version=2))
+
+
+async def test_custom_label_policy_survives_reload_and_export(hass, api):
+    row = dict(
+        A,
+        value_type="binary",
+        word_match="contains",
+        custom_words_only=True,
+        on_words=["Open"],
+        off_words=["Closed"],
+    )
+    with patch(FETCH, return_value=response(a="Closed on Mondays")) as fetch:
+        await api("create_source", **definition(entities=[row]))
+        await hass.async_block_till_done()
+        (entry,) = hass.config_entries.async_entries(DOMAIN)
+        assert state(hass, entry, "a", "binary_sensor").state == "off"
+        fetch.return_value = response(a="Open on Tuesdays")
+        await hass.config_entries.async_reload(entry.entry_id)
+        await hass.async_block_till_done()
+        assert state(hass, entry, "a", "binary_sensor").state == "on"
+        assert (await api("export_source", entry_id=entry.entry_id))["entities"] == [row]

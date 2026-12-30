@@ -16,6 +16,7 @@ export function choose(p, d, match, preserve = false) {
   const row = (preserve && d.pendingPage) || { name: "", value_type: dataType(match.value_type) };
   Object.assign(row, {
     selector: match.selector,
+    hiddenTarget: match.hidden,
     index: match.index || 0,
     attribute: match.attribute,
     embedded_path: match.embedded_path,
@@ -85,6 +86,7 @@ function matchMode(p, row, repair = false) {
         row.flexible = v === "flexible";
         row.expected_match_count = v === "strict" ? count : undefined;
         setOperation(row, operations[v] ? v : undefined);
+        if (row.operation && row.hiddenTarget) row.include_hidden ??= true;
         p.touch();
       },
     )}

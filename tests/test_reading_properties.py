@@ -4,7 +4,7 @@ import gc
 from html import escape
 
 import pytest
-from hypothesis import given, settings
+from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
 from custom_components.web_data_assistant.extraction import extract_html_value
@@ -37,12 +37,21 @@ def test_formatted_cents_roundtrip(cents, comma):
 
 
 @given(st.text(alphabet="aÀzß<>_&'0123456789,.-/! \t\n£°", min_size=1, max_size=200))
+@example("0. 0")
+@example("0 .")
+@example("Dec 29, 2026")
+@example("£4, 8 left")
 @settings(deadline=None)
 def test_markup_preserves_punctuation_and_word_boundaries(text):
     # Inline markup can split a word or number anywhere.
     mid = len(text) // 2
     html = f"<p>{escape(text[:mid])}<span>{escape(text[mid:])}</span></p>"
-    assert extract_html_value(html, "p") == " ".join(text.split())
+    # Inline wrapping alone cannot change what the same unwrapped text means.
+    assert extract_html_value(html, "p") == extract_html_value(f"<p>{escape(text)}</p>", "p")
+    # Prose must preserve significant spaces, including around punctuation.
+    assert extract_html_value(html.replace("<p>", "<p>Note: "), "p") == " ".join(
+        ("Note: " + text).split()
+    )
 
 
 @given(

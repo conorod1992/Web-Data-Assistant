@@ -24,6 +24,7 @@ from .client import (
     WebDataClient,
     WebDataConnectionError,
     WebDataError,
+    WebDataRedirectAuthError,
     WebDataRedirectError,
 )
 from .const import (
@@ -70,6 +71,7 @@ class WebDataAssistantConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     """Handle a config flow for Web Data Assistant."""
 
     VERSION = 1
+    MINOR_VERSION = 2
 
     def __init__(self) -> None:
         """Initialise flow state."""
@@ -163,6 +165,8 @@ class WebDataAssistantConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                         verify_ssl=self._source.get(CONF_VERIFY_SSL, DEFAULT_VERIFY_SSL),
                         parse_json=self._source[CONF_SOURCE_TYPE] == SOURCE_JSON,
                     )
+                except WebDataRedirectAuthError:
+                    errors["base"] = "redirect_auth"
                 except WebDataRedirectError:
                     errors["base"] = "unsafe_redirect"
                 except WebDataConnectionError as err:

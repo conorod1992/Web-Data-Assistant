@@ -42,6 +42,10 @@ class WebDataRedirectError(WebDataConnectionError):
     """A redirect cannot be followed safely."""
 
 
+class WebDataRedirectAuthError(WebDataConnectionError):
+    """The final origin denied a request after private details were withheld."""
+
+
 class WebDataResponseError(WebDataError):
     """Raised when a source returns an unusable response."""
 
@@ -119,8 +123,9 @@ def retry_seconds(value: str, now: datetime) -> int | None:
         if value.isascii() and value.isdigit():
             seconds = int(value)
             # Some APIs incorrectly send a Unix reset time instead of a delay.
-            if now.timestamp() < seconds <= now.timestamp() + 86400:
-                seconds = ceil(seconds - now.timestamp())
+            delta = seconds - now.timestamp()
+            if -300 <= delta <= 86400:
+                return max(0, ceil(delta))
             return min(seconds, 86400)
         date = parsedate_to_datetime(value)
         return max(0, min(ceil((date - now).total_seconds()), 86400))
@@ -173,6 +178,7 @@ class WebDataClient:
         """Keep redirects inside the original request timeout and close every hop."""
         current = URL(url)
         changed_origin = False
+        withheld = False
         for _ in range(10):
             async with self._session.request(
                 method, str(current), allow_redirects=False, **kwargs
@@ -180,6 +186,13 @@ class WebDataClient:
                 if response.status not in (301, 302, 303, 307, 308) or not response.headers.get(
                     "Location"
                 ):
+                    if withheld and response.status in (401, 403):
+                        raise WebDataRedirectAuthError(
+                            f"Redirected request denied (HTTP {response.status}). "
+                            f"Private request details were withheld. Verify the destination and "
+                            f"enter the final address directly. Destination origin: {current.origin()}",
+                            status=response.status,
+                        )
                     yield response, changed_origin
                     return
                 target = redirect_target(
@@ -191,6 +204,16 @@ class WebDataClient:
                     # Even conditional validators belong to the previous origin.
                     changed_origin = True
                     trusted = _trusted_hop(current, target)
+                    if not trusted and (
+                        current.user is not None
+                        or "data" in kwargs
+                        or any(
+                            name.lower() not in _PUBLIC_HEADERS
+                            and name.lower() not in {"if-none-match", "if-modified-since", "host"}
+                            for name in kwargs["headers"] or {}
+                        )
+                    ):
+                        withheld = True
                     kwargs["headers"] = {
                         k: v
                         for k, v in (kwargs["headers"] or {}).items()

@@ -90,7 +90,21 @@ async def verify_upgrade(hass, url, initial):
                                 "value_type": "number",
                                 "unit": "GBP",
                                 "number_format": "decimal_dot",
-                            }
+                            },
+                            {
+                                "key": "hidden_count",
+                                "name": "Offers",
+                                "selector": "aside b",
+                                "operation": "count",
+                                "value_type": "number",
+                            },
+                            {
+                                "key": "mixed_sum",
+                                "name": "Total",
+                                "selector": "b.offer",
+                                "operation": "sum",
+                                "value_type": "number",
+                            },
                         ]
                         if kind == "scrape" and Path(hass.config.config_dir).name == "0.7.0"
                         else []
@@ -136,6 +150,11 @@ async def verify_upgrade(hass, url, initial):
             price = registry.async_get_entity_id("sensor", DOMAIN, price_key)
             assert hass.states.get(price).state == "12.99"
             extras.add(price_key)
+            for name, value in (("hidden_count", "2"), ("mixed_sum", "15")):
+                uid = f"{entry.entry_id}_{name}"
+                eid = registry.async_get_entity_id("sensor", DOMAIN, uid)
+                assert hass.states.get(eid).state == value
+                extras.add(uid)
         if not initial:
             assert entry.runtime_data.update_interval.total_seconds() == 19 * 60
             assert {
@@ -153,4 +172,9 @@ async def verify_upgrade(hass, url, initial):
     if initial:
         snapshot.write_text(json.dumps(saved))
     else:
-        assert json.loads(snapshot.read_text()) == saved
+        expected = json.loads(snapshot.read_text())
+        for record in expected.values():
+            for row in record[1]["entities"]:
+                if row["key"] in ("hidden_count", "mixed_sum"):
+                    row["include_hidden"] = True
+        assert expected == saved

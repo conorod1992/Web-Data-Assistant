@@ -109,6 +109,7 @@
       }
     },
     "error": {
+      "redirect_auth": "The destination refused access after a redirect. Private request details were withheld. Verify the destination with the provider and enter the final address directly.",
       "unsafe_redirect": "The website redirected the request. Check the final address with the provider before entering your sign-in details.",
       "rate_limited": "The service has received too many requests. Wait before trying again.",
       "cannot_connect": "The source could not be reached or returned an error.",

@@ -207,49 +207,55 @@ def _visible_targets(matches: list[Tag]) -> list[Tag]:
 # must survive until joining is finished, even next to punctuation.
 _BREAK = object()
 _LINE = object()
+_DIV = object()
+_DIV_END = object()
+_WHOLE_PRICE = re.compile(r"[£€$¥₹]\s*\d+(?:[.,]\d{3})*")
+_FRACTION = re.compile(r"[.,]\d{2}")
+
+
+def _inline_text(parts: list[str]) -> str:
+    """Preserve punctuation unless the complete fragments establish a price."""
+    text = _normalise_text("".join(parts))
+    # A standalone decimal dot with the fractional digits in the next node
+    # (12<span>.</span> followed by a newline and 99) is also unambiguous.
+    if "." in parts and re.fullmatch(r"\d+ ?\. ?\d{2}", text):
+        return text.replace(" ", "")
+    # Never join a sentence or a quantity such as '£4, 8 left'.
+    text = re.sub(
+        r"^((?:(?:Now|From) )?[£€$¥₹] ?\d[\d.,]*) ?([.,]) ?(\d{2})( each| inc VAT)?$",
+        r"\1\2\3\4",
+        text,
+        flags=re.I,
+    )
+    return re.sub(r"^(\d[\d.]*) ?([.,]) ?(\d{2} ?[£€$¥₹])$", r"\1\2\3", text)
 
 
 def _joined_text(chunks: list) -> str:
-    """Join fractional fragments across markup, never inside ordinary prose."""
-    joined = []
-    previous = None
+    """Process inline runs first. Preserve hard boundaries between unrelated items."""
+    parts = []
+    runs = []
+    boundaries = []
     for chunk in chunks:
-        if chunk is _LINE:
-            # Preserve the older currency layout £12<br>.99 without
-            # joining a sentence ending in a digit and period.
-            if previous is None or not re.search(r"[£€$¥₹]\s*[\d.,]+$", joined[previous].rstrip()):
-                previous = None
-            joined.append(" ")
+        if isinstance(chunk, str):
+            parts.append(chunk)
+        else:
+            runs.append(_inline_text(parts))
+            boundaries.append(chunk)
+            parts = []
+    runs.append(_inline_text(parts))
+    # Only a complete currency amount followed by an isolated fraction
+    # qualifies across a line break or adjacent divs. Never cross cells.
+    for i, boundary in enumerate(boundaries):
+        if boundary is _LINE:
+            start = i
+        elif boundary is _DIV and i and boundaries[i - 1] is _DIV_END and not runs[i]:
+            start = i - 1
+        else:
             continue
-        if chunk is _BREAK:
-            joined.append(" ")
-            previous = None
-            continue
-        right = chunk.lstrip()
-        if not right:
-            joined.append(chunk)
-            continue
-        if previous is not None:
-            left = joined[previous].rstrip()
-            # A decimal mark can occupy its own inline tag. Keep enough
-            # context to distinguish a comma in a date from a euro price.
-            if left[-1].isdigit() and right.strip() in (".", ","):
-                joined[previous:] = [left + right.strip()]
-                continue
-            if (left[-1].isdigit() and re.match(r"[.,]\d", right)) or (
-                right[0].isdigit()
-                and (re.search(r"\d\.$", left) or re.search(r"[£€$¥₹]\s*[\d.,]+,$", left))
-            ):
-                joined[previous:] = [left]
-                chunk = right
-        previous = len(joined)
-        joined.append(chunk)
-    text = _normalise_text("".join(joined))
-    # A trailing currency sign can be in yet another span. Require the
-    # whole reading to be a price, with no paragraph, cell or line break.
-    if _BREAK not in chunks and _LINE not in chunks:
-        text = re.sub(r"^(\d[\d.]*,) (\d{1,2} ?[£€$¥₹])$", r"\1\2", text)
-    return text
+        if _WHOLE_PRICE.fullmatch(runs[start]) and _FRACTION.fullmatch(runs[i + 1]):
+            runs[start] += runs[i + 1]
+            runs[i + 1] = ""
+    return " ".join(filter(None, runs))
 
 
 _UNIT_SPACE = re.compile(r"(?<=\d) (?=[°%μµa-z])|(?<=[£€$₹]) (?=\d)")
@@ -262,20 +268,21 @@ def _search_text(text: str) -> str:
 
 def _visible_text(tag: Tag) -> str:
     """Keep inline fragments together, adding spaces only at actual boundaries."""
-    chunks: list[str] = []
+    chunks = []
     pending = list(reversed(tag.contents))
     while pending:
         child = pending.pop()
-        if child is None:
-            chunks.append(_BREAK)
+        if child is _BREAK or child is _DIV_END:
+            chunks.append(child)
         elif isinstance(child, Tag):
             if _hidden(child):
                 continue
             if child.name == "br":
                 chunks.append(_LINE)
             elif child.name in _TEXT_BREAKS:
-                chunks.append(_BREAK)
-                pending.append(None)
+                boundary = _DIV if child.name == "div" else _BREAK
+                chunks.append(boundary)
+                pending.append(_DIV_END if child.name == "div" else _BREAK)
             pending.extend(reversed(child.contents))
         elif type(child) is NavigableString:
             chunks.append(str(child))
@@ -302,7 +309,7 @@ def _smallest_text_matches(soup: BeautifulSoup, search_text: str) -> list[Tag]:
             if not matched and chunks:
                 spaced = _search_text(" ".join(c for c in chunks if isinstance(c, str)))
                 if needle in spaced or (
-                    (len(chunks) > 1 or ", " in spaced)
+                    (len(chunks) > 1 or ((" " in spaced) and ("," in spaced or "." in spaced)))
                     and needle in _search_text(_joined_text(chunks))
                 ):
                     if not hidden:
@@ -319,7 +326,8 @@ def _smallest_text_matches(soup: BeautifulSoup, search_text: str) -> list[Tag]:
                 if tag.name == "br":
                     parts.append(_LINE)
                 elif tag.name in _TEXT_BREAKS:
-                    parts.extend([_BREAK, *chunks, _BREAK])
+                    boundary = _DIV if tag.name == "div" else _BREAK
+                    parts.extend([boundary, *chunks, _DIV_END if tag.name == "div" else _BREAK])
                 else:
                     parts.extend(chunks)
         elif type(child) is NavigableString and not matched and tag is not soup:
@@ -569,8 +577,12 @@ def _page_value(soup: BeautifulSoup, entity: WebDataEntityConfig) -> Any:
     if entity.operation and entity.embedded_path is None:
         validate_html_selector(entity.selector)
         matches = soup.select(entity.selector)
-        if not entity.attribute and not entity.include_hidden:
+        if matches and not entity.attribute and not entity.include_hidden:
             matches = _visible_targets(matches)
+            if not matches:
+                raise ValueError(
+                    "All matches are hidden. Check the page or enable Include hidden matches."
+                )
         if entity.operation == "count":
             return len(matches)
         if entity.operation in ("first", "last") and matches:

@@ -199,6 +199,8 @@ test("common units, price qualifiers and stored conversion choices", () => {
   assert.equal(numberExample({ number_format: "space_comma" }), "12 345,67");
   assert.deepEqual(numbersIn("Now 1 234,56, previously 2 345,67"), ["1 234,56", "2 345,67"]);
   assert.deepEqual(numbersIn("Was 31p/kWh, now 25.3 p/kWh"), ["31p/kWh", "25.3 p/kWh"]);
+  assert.match(advice("Redirected request denied (HTTP 401)."), /final address/);
+  assert.match(advice("Redirected request denied (HTTP 403)."), /final address/);
   assert.match(advice("Unsafe redirect blocked"), /final address/);
   assert.match(advice("Unsafe redirect blocked. Destination origin: https://site.test"), /site\.test/);
   assert.doesNotMatch(advice("Unsafe redirect blocked. Destination origin: https://site.test/private"), /private/);

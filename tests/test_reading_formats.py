@@ -158,7 +158,9 @@ def test_polling_distinguishes_hidden_fixed_and_dynamic_matches(hidden):
     assert restored.values["fixed"] == "999"
     assert restored.values["count"] == 4
     concealed = extract_html_entities(f"<div hidden>{html}</div>", rows)
-    assert concealed.values["count"] == 0
+    assert "count" not in concealed.values
+    assert "All matches are hidden" in concealed.extraction_errors["count"]
+    assert extract_html_entities("<p>none</p>", rows).values["count"] == 0
     assert "first" in concealed.extraction_errors
     assert "last" in concealed.extraction_errors
 
@@ -255,6 +257,34 @@ def test_unit_spacing_is_relaxed_only_during_lookup(page, query):
     [
         ("binary", "Not open today", {"off_words": ["not open"], "word_match": "contains"}, False),
         ("binary", "One lane", {"word_match": "literal_prefix"}, True),
+        (
+            "binary",
+            "Closed on Mondays",
+            {
+                "word_match": "contains",
+                "custom_words_only": True,
+                "on_words": ["Open"],
+                "off_words": ["Closed"],
+            },
+            False,
+        ),
+        (
+            "binary",
+            "Not currently open",
+            {"word_match": "contains", "off_words": ["Not currently open"]},
+            False,
+        ),
+        (
+            "boolean",
+            "Open today",
+            {
+                "word_match": "prefix",
+                "custom_words_only": True,
+                "on_words": ["Open"],
+                "off_words": ["Closed"],
+            },
+            "true",
+        ),
         ("binary", "Closed · Opens 9am", {"word_match": "prefix"}, False),
         (
             "binary",
@@ -315,6 +345,16 @@ def test_new_types_across_sources_and_saved_definitions(kind, raw, opts, expecte
     ("kind", "raw", "opts"),
     [
         ("binary", "closed or open", {"word_match": "contains"}),
+        ("binary", "Not currently open", {"word_match": "contains"}),
+        ("binary", "Not presently open", {"word_match": "contains"}),
+        ("binary", "Not yet closed", {"word_match": "contains"}),
+        ("binary", "The store isn't currently open", {"word_match": "contains"}),
+        (
+            "binary",
+            "yes",
+            {"custom_words_only": True, "on_words": ["Open"], "off_words": ["Closed"]},
+        ),
+        ("binary", "Open", {"custom_words_only": True, "on_words": ["Open"]}),
         ("binary", "Opens 9am", {"word_match": "prefix"}),
         ("binary", "One lane blocked", {"word_match": "prefix"}),
         ("binary", "Not open today", {"word_match": "contains"}),
@@ -376,12 +416,28 @@ def test_shared_number_choices(case):
 @pytest.mark.parametrize(
     ("html", "expected"),
     [
+        ("Dec 29<span>, </span>2026", "Dec 29, 2026"),
+        ("£4<span>, </span>8 left", "£4, 8 left"),
+        ("£4<span>, </span>18 left", "£4, 18 left"),
+        ("0.<span> 0</span>", "0. 0"),
+        ("0<span> .</span>", "0 ."),
+        ("Room 1<span>. </span>21 °C", "Room 1. 21 °C"),
+        ("<div>£12</div>\n<div>.99</div>", "£12.99"),
+        ("<div>€12</div><div>,99</div>", "€12,99"),
+        ("<div>£12</div><div>.99 extra</div>", "£12 .99 extra"),
+        ("<div>Room 1.</div><div>21 °C</div>", "Room 1. 21 °C"),
+        ("<li>£12</li><li>.99</li>", "£12 .99"),
+        ("<td>£12</td><td>.99</td>", "£12 .99"),
+        ("<p>£12</p><p>.99</p>", "£12 .99"),
         ("12<span>.</span>\n99", "12.99"),
         ("12, <b>99 €</b>", "12,99 €"),
         ("12,\n99 €", "12,99 €"),
         ("12, <b>99</b> <span>€</span>", "12,99 €"),
         ("<td>12,</td><td>99 €</td>", "12, 99 €"),
         ("£12 <span>.99</span>", "£12.99"),
+        ("£12. 99", "£12.99"),
+        ("From £12 <span>.99</span>", "From £12.99"),
+        ("Now £12 <span>.99 each</span>", "Now £12.99 each"),
         ("Dec 29,<span> 2026</span>", "Dec 29, 2026"),
         ("21, <i>22</i>", "21, 22"),
         ("<span hidden>old</span>12", "12"),
@@ -439,3 +495,17 @@ def test_hidden_results_cannot_exhaust_the_visible_result_budget():
     assert len(results) == 50
     assert results[0].tag == "b" and not results[0].hidden
     assert all(m.hidden for m in results[1:])
+
+
+def test_separated_date_and_stock_count_keep_their_types():
+    html = "<time>Dec 29<span>, </span>2026</time><b>£4<span>, </span>8 left</b>"
+    rows = [
+        Entity("date", "Date", selector="time", value_type="date"),
+        Entity("price", "Price", selector="b", number_index=0, unit="GBP", value_type="number"),
+        Entity("stock", "Stock", selector="b", number_index=1, value_type="number"),
+    ]
+    assert extract_html_entities(html, rows).values == {
+        "date": date(2026, 12, 29),
+        "price": 4,
+        "stock": 8,
+    }
