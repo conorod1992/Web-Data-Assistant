@@ -357,6 +357,92 @@ test("duplicate pending selections cannot be silently ignored", async ({ page })
   expect(await calls(page, "update_source")).toEqual([]);
 });
 
+test("two prices in the same page element can be saved separately", async ({ page }) => {
+  const p = await mount(page, {
+    config: {
+      source_type: "scrape",
+      entities: [
+        {
+          key: "old",
+          name: "Old",
+          selector: ".temp",
+          value_type: "number",
+          number_index: 0,
+        },
+      ],
+    },
+    replies: {
+      search_html: { matches: [{ ...sample, text: "Was £15.50 now £12.99" }] },
+    },
+  });
+  await button(p.locator(".source-card").first(), "Edit").click();
+  await field(p, "Current text or value").fill("£12.99");
+  await button(p, "Find matches").click();
+  await field(p, "New sensor name").fill("Now");
+  await field(p, "Value type").first().selectOption("number");
+  const number = field(p, "Read number from").first();
+  await number.selectOption("0");
+  await button(p, "Save changes").click();
+  await expect(p.locator(".save")).toContainText("already been added");
+  await number.selectOption("1");
+  await button(p, "Save changes").click();
+  expect((await calls(page, "update_source"))[0].entities.map((e) => e.number_index)).toEqual([0, 1]);
+});
+
+test("whole numeric readings still reject a second copy of the same selection", async ({ page }) => {
+  const p = await mount(page, {
+    config: {
+      source_type: "scrape",
+      entities: [{ key: "price", name: "Price", selector: ".temp", value_type: "number" }],
+    },
+    replies: { search_html: { matches: [{ ...sample, text: "12.99" }] } },
+  });
+  await button(p.locator(".source-card").first(), "Edit").click();
+  await field(p, "Current text or value").fill("12.99");
+  await button(p, "Find matches").click();
+  await field(p, "New sensor name").fill("Offer");
+  await field(p, "Value type").first().selectOption("number");
+  await button(p, "Save changes").click();
+  await expect(p.locator(".save")).toContainText("already been added");
+  expect(await calls(page, "update_source")).toEqual([]);
+});
+
+test("counting price elements clears extraction and conversion settings", async ({ page }) => {
+  const p = await mount(page, {
+    config: {
+      source_type: "scrape",
+      entities: [
+        {
+          key: "cost",
+          name: "Offers",
+          selector: ".offer",
+          value_type: "number",
+          number_index: 1,
+          unit: "GBP",
+          pence: true,
+          decimals: 2,
+          number_format: "decimal_dot",
+        },
+      ],
+    },
+  });
+  await button(p.locator(".source-card").first(), "Edit").click();
+  await field(p, "When the list changes").selectOption("count");
+  await expect(field(p, "Read number from")).toHaveCount(0);
+  await expect(field(p, "Convert pence to pounds")).toHaveCount(0);
+  await button(p, "Save changes").click();
+  expect((await calls(page, "update_source"))[0].entities).toEqual([
+    {
+      key: "cost",
+      name: "Offers",
+      selector: ".offer",
+      index: 0,
+      value_type: "number",
+      operation: "count",
+    },
+  ]);
+});
+
 test("show the next retry after rate limiting", async ({ page }) => {
   const p = await mount(page);
   await p.evaluate((el) => {

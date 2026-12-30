@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from dataclasses import replace
 from functools import wraps
 from typing import Any
 
@@ -30,6 +31,7 @@ from .const import (
     CONF_SOURCE_NAME,
     CONF_SOURCE_TYPE,
     CONF_URL,
+    CONF_VALUE_TYPE,
     CONF_VERIFY_SSL,
     DATA_MANAGEMENT_REGISTERED,
     DEFAULT_FAILURE_MODE,
@@ -41,6 +43,8 @@ from .const import (
     MAX_RESPONSE_BYTES,
     METHOD_GET,
     SOURCE_JSON,
+    VALUE_NUMBER,
+    VALUE_TEXT,
 )
 from .coordinator import WebDataCoordinator
 from .models import WebDataEntityConfig
@@ -308,8 +312,26 @@ def _source_changed(
 async def _validate_update(hass: HomeAssistant, entry: ConfigEntry, msg: dict[str, Any]) -> None:
     """Check all settings, then verify only readings affected by the edit."""
     await check_config(hass, msg)
+    old = entry.data
+    stored = {e.key: e for e in map(WebDataEntityConfig.from_dict, old[CONF_ENTITIES])}
+    changed = []
+    for i, row in enumerate(msg[CONF_ENTITIES]):
+        current = WebDataEntityConfig.from_dict(row)
+        previous = stored.get(current.key)
+        if current == previous:
+            continue
+        # The editor presents old text-with-unit readings as numbers. Preserve
+        # their restore type when that is the only difference, even offline.
+        if (
+            previous is not None
+            and previous.value_type == VALUE_TEXT
+            and previous.unit
+            and replace(previous, value_type=VALUE_NUMBER) == current
+        ):
+            msg[CONF_ENTITIES][i] = {**row, CONF_VALUE_TYPE: VALUE_TEXT}
+        else:
+            changed.append(i)
     if not msg.get("save_unverified"):
-        old = entry.data
         if (
             msg[CONF_URL] != old[CONF_URL]
             or msg[CONF_SOURCE_TYPE] != old[CONF_SOURCE_TYPE]
@@ -317,12 +339,6 @@ async def _validate_update(hass: HomeAssistant, entry: ConfigEntry, msg: dict[st
         ):
             await verify_sample(hass, msg)
             return
-        stored = {e.key: e for e in map(WebDataEntityConfig.from_dict, old[CONF_ENTITIES])}
-        changed = [
-            i
-            for i, row in enumerate(msg[CONF_ENTITIES])
-            if WebDataEntityConfig.from_dict(row) != stored.get(row["key"])
-        ]
         if changed:
             subset = {**msg, CONF_ENTITIES: [msg[CONF_ENTITIES][i] for i in changed]}
             await verify_sample(hass, subset)

@@ -330,6 +330,8 @@ def _validate_settings(source_type: str, config: WebDataEntityConfig) -> None:
     if config.filter_path is not None or config.item_path is not None:
         if is_page_list or not config.operation:
             raise ValueError("Item paths and filters require a JSON list operation.")
+    if config.operation == "count" and (config.number_index is not None or config.pence):
+        raise ValueError("Counting items cannot extract a number from text or convert pence.")
     if config.operation == "count" and config.item_path:
         raise ValueError("Counting items does not use a result path.")
     if (

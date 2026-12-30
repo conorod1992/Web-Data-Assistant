@@ -34,6 +34,8 @@ export function add(p, d) {
       item.selector === row.selector &&
       Number(item.index || 0) === Number(row.index || 0) &&
       item.operation === row.operation &&
+      (item.value_type === "number" ? (item.number_index ?? null) : null) ===
+        (row.value_type === "number" ? (row.number_index ?? null) : null) &&
       (item.attribute || "") === (row.attribute || "") &&
       item.embedded_path === row.embedded_path &&
       (item.filter_path ?? null) === (row.filter_path ?? null) &&

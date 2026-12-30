@@ -41,6 +41,11 @@ export function setOperation(row, operation) {
     row.unit = "";
     row.device_class = row.state_class = operation === "count" ? "none" : "auto";
   }
+  if (operation === "count") {
+    row.number_index = row.decimals = null;
+    row.pence = false;
+    row.number_format = "auto";
+  }
   row.value_type = "number";
 }
 

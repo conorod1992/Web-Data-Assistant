@@ -408,6 +408,39 @@ async def test_conversion_options_in_live_preview_and_validation(hass, api):
         await api("create_source", failure="settings", **definition(entities=[row]))
 
 
+@pytest.mark.parametrize("offline", [False, True])
+async def test_legacy_price_does_not_block_schedule_changes(hass, api, offline):
+    legacy = dict(A, value_type="text", unit="GBP")
+    edited = dict(legacy, value_type="number")
+    with patch(FETCH, return_value=response(b=12)) as fetch:
+        entry = await setup(hass, entities=[legacy, B])
+        fetch.reset_mock()
+        await api(
+            "update_source",
+            entry_id=entry.entry_id,
+            save_unverified=offline,
+            **definition(scan_interval=12, entities=[edited, B]),
+        )
+        assert fetch.call_count == 1
+        assert entry.data["entities"][0]["value_type"] == "text"
+        assert entry.runtime_data.update_interval == timedelta(minutes=12)
+        await api(
+            "update_source",
+            entry_id=entry.entry_id,
+            failure="validation_failed",
+            **definition(entities=[dict(edited, path="/missing"), B]),
+        )
+        assert entry.data["entities"][0]["path"] == "/a"
+
+
+async def test_count_rejects_text_only_conversions_before_fetch(api):
+    with patch(FETCH) as fetch:
+        for option in ({"number_index": 0}, {"pence": True, "unit": "GBP"}):
+            row = dict(A, operation="count", **option)
+            await api("create_source", failure="settings", **definition(entities=[row]))
+        fetch.assert_not_called()
+
+
 async def test_settings_only_edit_with_broken_reading(hass, api):
     with patch(FETCH, return_value=response(b=12)) as fetch:
         entry = await setup(hass)

@@ -30,6 +30,7 @@ test("list operations drop incompatible metadata and preserve numeric scale", ()
   setOperation(item, "max");
   assert.equal(asEntity(item).unit, "GBP");
   assert.equal(asEntity(item).filter_value, "");
+  Object.assign(item, { number_index: 1, decimals: 2, pence: true, number_format: "decimal_dot" });
   setOperation(item, "count");
   assert.deepEqual(asEntity(item), {
     key: "price",

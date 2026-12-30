@@ -386,40 +386,46 @@ export function settings(p, row, kind = "json") {
     ${
       type === "number"
         ? html`
-            ${select("Number format", format, { auto: "Automatic", decimal_dot: "Decimal point · 1,234.56", decimal_comma: "Decimal comma · 1.234,56" }, (v) => set("number_format", v))}
-            ${select(
-              "Read number from",
-              row.number_index == null ? "whole" : String(row.number_index),
-              {
-                whole: "Entire value",
-                ...Object.fromEntries(
-                  Array.from(
-                    {
-                      length: Math.min(
-                        100,
-                        Math.max(1, occurrences.length, (row.number_index ?? 0) + 1),
-                      ),
-                    },
-                    (_, i) => [
-                      String(i),
-                      "Number " + (i + 1) + (occurrences[i] ? " · " + occurrences[i] : " in text"),
-                    ],
-                  ),
-                ),
-              },
-              (v) => {
-                row.number_index = v === "whole" ? null : Number(v);
-                set("number_format", suggestedFormat(row));
-              },
-            )}
-            ${select("Decimal places", row.decimals == null ? "" : String(row.decimals), { "": "Keep original precision", ...Object.fromEntries(Array.from({ length: 13 }, (_, i) => [i, String(i)])) }, (v) => set("decimals", v))}
             ${
-              row.pence || ["p", "p/kWh"].includes(row.unit)
-                ? check("Convert pence to pounds", row.pence, (v) => {
-                    row.unit = (v ? "GBP" : "p") + (row.unit.endsWith("/kWh") ? "/kWh" : "");
-                    set("pence", v);
-                  })
-                : nothing
+              row.operation === "count"
+                ? nothing
+                : html`
+                    ${select("Number format", format, { auto: "Automatic", decimal_dot: "Decimal point · 1,234.56", decimal_comma: "Decimal comma · 1.234,56" }, (v) => set("number_format", v))}
+                    ${select(
+                      "Read number from",
+                      row.number_index == null ? "whole" : String(row.number_index),
+                      {
+                        whole: "Entire value",
+                        ...Object.fromEntries(
+                          Array.from(
+                            {
+                              length: Math.min(
+                                100,
+                                Math.max(1, occurrences.length, (row.number_index ?? 0) + 1),
+                              ),
+                            },
+                            (_, i) => [
+                              String(i),
+                              "Number " + (i + 1) + (occurrences[i] ? " · " + occurrences[i] : " in text"),
+                            ],
+                          ),
+                        ),
+                      },
+                      (v) => {
+                        row.number_index = v === "whole" ? null : Number(v);
+                        set("number_format", suggestedFormat(row));
+                      },
+                    )}
+                    ${select("Decimal places", row.decimals == null ? "" : String(row.decimals), { "": "Keep original precision", ...Object.fromEntries(Array.from({ length: 13 }, (_, i) => [i, String(i)])) }, (v) => set("decimals", v))}
+                    ${
+                      row.pence || ["p", "p/kWh"].includes(row.unit)
+                        ? check("Convert pence to pounds", row.pence, (v) => {
+                            row.unit = (v ? "GBP" : "p") + (row.unit.endsWith("/kWh") ? "/kWh" : "");
+                            set("pence", v);
+                          })
+                        : nothing
+                    }
+                  `
             }
             ${select("What does this reading represent?", row.device_class || "auto", suggestions(devices, hint.deviceClass), (v) => set("device_class", v))}
             ${select("History and statistics", row.state_class || "auto", suggestions(statistics, hint.stateClass), (v) => set("state_class", v))}
@@ -506,6 +512,7 @@ export function settings(p, row, kind = "json") {
     ${type === "number" && !row.unit && !hint.deviceClass && hint.stateClass === "measurement" ? html`<p class="hint">Add the currency or rate shown by the service, for example GBP or EUR/kWh.</p>` : nothing}
     ${
       type === "number" &&
+      row.operation !== "count" &&
       row.sample &&
       !row.sample.stored &&
       !["int", "float", "NoneType"].includes(row.sample.value_type)
