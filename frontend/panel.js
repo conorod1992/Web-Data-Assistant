@@ -408,6 +408,7 @@ class WebDataAssistantPanel extends LitElement {
     d.loading = false;
     d.error = d.status = d.requestError = "";
     d.outdated = !!(d.result || d.matches.length || d.pendingPage || d.pageRows.some((r) => r.sample));
+    if (!d.guide) d.matches = [];
     this.touch();
   }
   async loadJSON(d) {

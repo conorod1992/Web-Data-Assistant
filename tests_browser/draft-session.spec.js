@@ -222,6 +222,29 @@ test("a disconnected search cannot apply its late response to the resumed setup"
   await expect(root.locator(".pick")).toHaveCount(1);
 });
 
+test("a tested HTML attribute survives panel suspension and is saved exactly as tested", async ({ page }) => {
+  const root = await mount(page, {
+    config: { source_type: "scrape", entities: [{ key: "stock", name: "Stock", selector: ".stock" }] },
+    replies: { test_html_selector: { selector: ".sale", index: 0, match_count: 1, text: "12.99" } },
+  });
+  await signIn(root);
+  await button(root.locator(".source-card").first(), "Edit").click();
+  await root.getByText("Change how this value is found").click();
+  await root.locator("#custom-selector").fill(".sale");
+  await root.locator("#custom-attribute").fill("data-price");
+  await button(root, "Test selector").click();
+  await expect(button(root, "Use tested selector")).toBeEnabled();
+  await remount(root);
+  await button(root, "Continue setup").click();
+  await expect(root.locator("#custom-attribute")).toHaveValue("data-price");
+  await button(root, "Use tested selector").click();
+  await field(root, "New sensor name").fill("Offer");
+  await button(root, "Save changes").click();
+  const [submitted] = await calls(page, "update_source");
+  expect(submitted.entities[1]).toMatchObject({ selector: ".sale", attribute: "data-price" });
+  expect(await calls(page, "test_html_selector")).toHaveLength(1);
+});
+
 test("a restored full editor keeps its source, custom selector and advanced request", async ({
   page,
 }) => {

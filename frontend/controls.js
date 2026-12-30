@@ -239,7 +239,7 @@ export function requestView(p, d) {
                   @click=${() => {
                     if (f.source_type !== value) {
                       if (
-                        d.selectedRows.length &&
+                        (d.selectedRows.length || d.hasPendingEdits) &&
                         !confirm("Change how to read this link? Your selected readings will be cleared.")
                       )
                         return;

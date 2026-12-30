@@ -181,8 +181,14 @@ export class Draft {
     return JSON.stringify([this.form, this.entities()]);
   }
 
+  get hasPendingEdits() {
+    const row = this.pendingPage;
+    return !this.guide && this.mode !== "repair" && (row?.configured || row?.operation || row?.flexible);
+  }
+
   resetResults() {
     this.seq++;
+    this.revision = (this.revision || 0) + 1;
     this.loading = false;
     this.discovering = false;
     this.error = this.status = this.saveError = this.filter = this.search = this.requestError = "";
