@@ -35,17 +35,22 @@ async def test_origin_boundary(hass, aiohttp_server, socket_enabled):
     source = await aiohttp_server(first)
     client = WebDataClient(hass)
     url = str(source.make_url("/start"))
-    for opts in [
-        {"headers": {name: "sample"}}
-        for name in ("X-API-Key", "Cookie", "Authorization", "X-Custom")
-    ] + [{"method": "POST", "payload": "sample"}]:
-        with pytest.raises(WebDataConnectionError, match="Unsafe redirect"):
-            await client.async_fetch(url, **opts)
-        assert not received
-    response = await client.async_fetch(url, etag="internal", last_modified="private")
+    with pytest.raises(WebDataConnectionError, match="Unsafe redirect") as err:
+        await client.async_fetch(url, method="POST", payload="sample")
+    assert str(target.make_url("/end").origin()) in str(err.value)
+    assert "/end" not in str(err.value)
+    assert not received
+    headers = dict.fromkeys(["X-API-Key", "Cookie", "Authorization", "X-Custom"], "secret")
+    headers.update({"Accept": "text/plain", "User-Agent": "example", "Accept-Language": "en"})
+    response = await client.async_fetch(
+        url, headers=headers, etag="internal", last_modified="private"
+    )
     assert response.text == "public"
     assert response.etag is None and response.last_modified is None
     assert len(received) == 1
+    assert "secret" not in received[0][0].values()
+    for key in ("Accept", "User-Agent", "Accept-Language"):
+        assert received[0][0][key] == headers[key]
     assert "If-None-Match" not in received[0][0]
     assert "If-Modified-Since" not in received[0][0]
 
@@ -111,3 +116,68 @@ def test_retry_values():
     assert retry_seconds("Tue, 29 Dec 2026 01:00:00 GMT", now) == 3600
     assert retry_seconds("invalid", now) is None
     assert retry_seconds("60", now) == 60
+
+    assert retry_seconds(str(int(now.timestamp()) + 500), now) == 500
+    assert retry_seconds("9999999999", now) == 86400
+    assert retry_seconds("Thu, 31 Dec 2026 01:00:00 GMT", now) == 86400
+
+
+def test_standard_upgrade_only():
+    current = URL("http://user:pass@site.test")
+    assert redirect_target(current, "https://site.test/x", True).user == "user"
+    for target in ("https://site.test:8443/x", "https://www.site.test/x", "//new:user@site.test"):
+        with pytest.raises(WebDataConnectionError):
+            redirect_target(current, target, True)
+    assert redirect_target(current, "//elsewhere.test", False).user is None
+
+
+async def test_relative_and_absolute_auth(hass, aiohttp_server, socket_enabled):
+    async def route(req):
+        assert req.headers["Authorization"].startswith("Basic ")
+        if req.path == "/start":
+            raise web.HTTPFound("/relative")
+        if req.path == "/relative":
+            raise web.HTTPFound(str(server.make_url("/absolute")))
+        return web.Response(text="ok")
+
+    app = web.Application()
+    app.router.add_get("/{path}", route)
+    server = await aiohttp_server(app)
+    url = server.make_url("/start").with_user("a").with_password("b")
+    assert (await WebDataClient(hass).async_fetch(str(url))).text == "ok"
+
+
+@pytest.mark.parametrize(
+    "location", ["https://user:pass@remote.test/path?secret", "http://remote.test/path?secret"]
+)
+def test_error_only_exposes_destination_origin(location):
+    with pytest.raises(WebDataConnectionError) as err:
+        redirect_target(URL("https://source.test"), location, False)
+    assert "remote.test" in str(err.value)
+    for private in ["user", "pass", "path", "secret"]:
+        assert private not in str(err.value)
+
+
+async def test_post_redirect_becomes_public_get(hass, aiohttp_server, socket_enabled):
+    async def end(req):
+        assert req.method == "GET" and not await req.read()
+        assert "Authorization" not in req.headers and "Content-Type" not in req.headers
+        return web.Response(text="done")
+
+    other = web.Application()
+    other.router.add_get("/end", end)
+    remote = await aiohttp_server(other)
+
+    async def start(req):
+        raise web.HTTPSeeOther(str(remote.make_url("/end")))
+
+    app = web.Application()
+    app.router.add_post("/start", start)
+    source = await aiohttp_server(app)
+    result = await WebDataClient(hass).async_fetch(
+        str(source.make_url("/start")),
+        method="POST",
+        payload="secret",
+        headers={"Authorization": "secret"},
+    )
+    assert result.text == "done"

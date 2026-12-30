@@ -117,26 +117,46 @@ def retry_seconds(value: str, now: datetime) -> int | None:
     """Parse both forms of HTTP Retry-After without trusting unbounded input."""
     try:
         if value.isascii() and value.isdigit():
-            return min(int(value), 86400 * 365)
+            seconds = int(value)
+            # Some APIs incorrectly send a Unix reset time instead of a delay.
+            if now.timestamp() < seconds <= now.timestamp() + 86400:
+                seconds = ceil(seconds - now.timestamp())
+            return min(seconds, 86400)
         date = parsedate_to_datetime(value)
-        return max(0, min(ceil((date - now).total_seconds()), 86400 * 365))
+        return max(0, min(ceil((date - now).total_seconds()), 86400))
     except (ValueError, TypeError, OverflowError):
         return None
 
 
+_PUBLIC_HEADERS = {"accept", "accept-language", "user-agent"}
+
+
+def _trusted_hop(current: URL, target: URL) -> bool:
+    return current.origin() == target.origin() or (
+        current.scheme == "http"
+        and target.scheme == "https"
+        and current.raw_host == target.raw_host
+        and current.port == 80
+        and target.port == 443
+    )
+
+
 def redirect_target(current: URL, location: str, sensitive: bool) -> URL:
-    """Validate every hop before issuing a request, including changes of port."""
-    target = current.join(URL(location))
+    """Resolve without inherited userinfo. Never accept credentials from Location."""
+    target = current.with_user(None).join(URL(location))
+    if target.scheme not in {"http", "https"} or not target.host:
+        raise WebDataRedirectError("Unsafe redirect blocked. Check the final address.")
+    trusted = _trusted_hop(current, target)
     if (
-        target.scheme not in {"http", "https"}
-        or not target.host
-        or target.user is not None
+        target.user is not None
         or (current.scheme == "https" and target.scheme != "https")
-        or (target.origin() != current.origin() and sensitive)
+        or (sensitive and not trusted)
     ):
         raise WebDataRedirectError(
-            "Unsafe redirect blocked. Check the service’s final address before reconnecting."
+            f"Unsafe redirect blocked. Destination origin: {target.origin()}"
         )
+    if trusted and current.user is not None:
+        return target.with_user(current.user).with_password(current.password)
     return target
 
 
@@ -149,7 +169,7 @@ class WebDataClient:
         self._session = async_get_clientsession(hass)
 
     @asynccontextmanager
-    async def _request(self, method: str, url: str, sensitive: bool, **kwargs: Any):
+    async def _request(self, method: str, url: str, **kwargs: Any):
         """Keep redirects inside the original request timeout and close every hop."""
         current = URL(url)
         changed_origin = False
@@ -162,11 +182,21 @@ class WebDataClient:
                 ):
                     yield response, changed_origin
                     return
-                target = redirect_target(current, response.headers["Location"], sensitive)
+                target = redirect_target(
+                    current,
+                    response.headers["Location"],
+                    method == "POST" and response.status in (307, 308),
+                )
                 if target.origin() != current.origin():
                     # Even conditional validators belong to the previous origin.
                     changed_origin = True
-                    kwargs["headers"] = None
+                    trusted = _trusted_hop(current, target)
+                    kwargs["headers"] = {
+                        k: v
+                        for k, v in (kwargs["headers"] or {}).items()
+                        if (trusted or k.lower() in _PUBLIC_HEADERS)
+                        and k.lower() not in ("if-none-match", "if-modified-since", "host")
+                    }
                 if method == "POST" and response.status in (301, 302, 303):
                     method = "GET"
                     kwargs.pop("data", None)
@@ -213,7 +243,6 @@ class WebDataClient:
                 async with self._request(
                     method.upper(),
                     url,
-                    bool(headers) or method.upper() != METHOD_GET or URL(url).user is not None,
                     **request_kwargs,
                 ) as (response, changed_origin):
                     if response.status == 304 and conditional_request and not changed_origin:
