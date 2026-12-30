@@ -14,6 +14,7 @@ from custom_components.web_data_assistant.client import (
 from custom_components.web_data_assistant.config_flow import WebDataAssistantConfigFlow
 from custom_components.web_data_assistant.const import DOMAIN
 from custom_components.web_data_assistant.models import FetchResponse
+from custom_components.web_data_assistant.source import SOURCE_FIELDS
 
 URL = "https://example.test/reading"
 FETCH = "custom_components.web_data_assistant.client.WebDataClient.async_fetch"
@@ -196,6 +197,40 @@ async def test_json_selection_name_collisions_and_type_inference(hass, submit):
         ("air_now_2", "text"),
         ("air_now_3", "number"),
     ]
+
+
+async def test_json_setup_limits_and_long_keys_remain_editable(hass, submit):
+    await submit("source", {"source_name": "Station", "source_type": "json"})
+    prefix = "weather" * 25
+    values = {prefix + str(i): i for i in range(101)}
+    paths = ["/" + name for name in values]
+    with patch(FETCH, return_value=FetchResponse(200, "application/json", "", values)):
+        await submit("json_mode", {"url": URL})
+        await submit("json_values", {"next_step_id": "json_values"})
+        retry = await submit(
+            "json_values", {"selected_values": paths}, errors={"base": "too_many_readings"}
+        )
+        assert retry["data_schema"][0]["description"]["suggested_value"] == paths
+        await submit("behaviour", {"selected_values": paths[:100]})
+        await submit("create_entry", {"scan_interval": 60, "failure_mode": "unavailable"})
+        await hass.async_block_till_done()
+    (entry,) = hass.config_entries.async_entries(DOMAIN)
+    rows = SOURCE_FIELDS["entities"](entry.data["entities"])
+    assert [row["path"] for row in rows] == paths[:100]
+    assert len({row["key"] for row in rows}) == 100
+    assert all(len(row["name"]) <= 150 and len(row["key"]) <= 150 for row in rows)
+
+
+async def test_last_page_sensor_finishes_at_the_editor_limit(hass):
+    flow = WebDataAssistantConfigFlow()
+    flow.hass = hass
+    flow._source = {"source_name": "Prices", "entities": [{"key": str(i)} for i in range(99)]}
+    flow._response_text = "<p>Example</p>"
+    form = await flow.async_step_scrape_search({"search_text": "Example"})
+    assert "add_another" not in form["data_schema"].schema
+    result = await flow.async_step_scrape_value({"sensor_name": "Final", "add_another": True})
+    assert result["step_id"] == "behaviour"
+    assert len(flow._source["entities"]) == 100
 
 
 async def test_stale_wizard_steps_and_invalid_selection_recover(hass):

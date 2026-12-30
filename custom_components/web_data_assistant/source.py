@@ -52,6 +52,8 @@ from .const import (
     LONG_TEXT_ATTRIBUTE_ONLY,
     LONG_TEXT_TRUNCATE,
     LONG_TEXT_UNAVAILABLE,
+    MAX_READING_LENGTH,
+    MAX_READINGS,
     MAX_RESPONSE_BYTES,
     METHOD_GET,
     METHOD_POST,
@@ -122,8 +124,8 @@ _WORDS = vol.All([vol.All(str, non_empty_text, vol.Length(max=150))], vol.Length
 
 ENTITY_SCHEMA = vol.Schema(
     {
-        vol.Required("key"): vol.All(str, non_empty_text, vol.Length(max=150)),
-        vol.Required("name"): vol.All(str, non_empty_text, vol.Length(max=150)),
+        vol.Required("key"): vol.All(str, non_empty_text, vol.Length(max=MAX_READING_LENGTH)),
+        vol.Required("name"): vol.All(str, non_empty_text, vol.Length(max=MAX_READING_LENGTH)),
         vol.Required(CONF_VALUE_TYPE, default=VALUE_TEXT): vol.In(
             [
                 VALUE_TEXT,
@@ -174,7 +176,7 @@ ENTITY_SCHEMA = vol.Schema(
 SOURCE_FIELDS = {
     vol.Required(CONF_SOURCE_NAME): vol.All(str, non_empty_text, vol.Length(max=100)),
     vol.Required(CONF_SOURCE_TYPE): vol.In([SOURCE_JSON, SOURCE_SCRAPE]),
-    vol.Required(CONF_ENTITIES): vol.All([ENTITY_SCHEMA], vol.Length(min=1, max=100)),
+    vol.Required(CONF_ENTITIES): vol.All([ENTITY_SCHEMA], vol.Length(min=1, max=MAX_READINGS)),
     vol.Optional(CONF_SCAN_INTERVAL, default=DEFAULT_SCAN_INTERVAL_MINUTES): vol.All(
         vol.Coerce(int), vol.Range(min=1, max=1440)
     ),

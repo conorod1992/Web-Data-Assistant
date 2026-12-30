@@ -1,4 +1,4 @@
-import { normalizeUnit, resolved, suggestedFormat, needsFormat } from "./metadata.js";
+import { normalizeUnit, resolved, suggestedFormat, needsFormat, numbersIn } from "./metadata.js";
 import { request } from "./request.js";
 
 export const slug = (s) =>
@@ -49,11 +49,33 @@ export function setOperation(row, operation) {
   row.value_type = "number";
 }
 
+function sameLocation(item, row) {
+  return (
+    item.selector === row.selector &&
+    item.path === row.path &&
+    Number(item.index || 0) === Number(row.index || 0) &&
+    item.operation === row.operation &&
+    (item.attribute || "") === (row.attribute || "") &&
+    item.embedded_path === row.embedded_path &&
+    (item.filter_path ?? null) === (row.filter_path ?? null) &&
+    (item.filter_value ?? "") === (row.filter_value ?? "") &&
+    (row.operation === "count" || (item.item_path ?? "") === (row.item_path ?? ""))
+  );
+}
+
+const occurrence = (row) => (row.value_type === "number" ? row.number_index ?? null : null);
+
+export function sameReading(item, row) {
+  return sameLocation(item, row) && occurrence(item) === occurrence(row);
+}
+
 const title = (text) =>
   text
     .replaceAll("_", " ")
     .replaceAll("-", " ")
-    .replace(/^./, (c) => c.toUpperCase());
+    .replace(/^./, (c) => c.toUpperCase())
+    .slice(0, 150)
+    .trim() || "Reading";
 
 function known(entity) {
   return {
@@ -361,6 +383,14 @@ export class Draft {
     );
   }
 
+  alreadyAdded(location, preview) {
+    if (!this.append) return false;
+    const existing = this.original.filter((item) => sameLocation(item, location));
+    if (!existing.length) return false;
+    const numbers = numbersIn(preview);
+    return numbers.length < 2 || numbers.every((_, i) => existing.some((item) => occurrence(item) === i));
+  }
+
   validationError() {
     if (this.jsonMode !== "values") {
       const names = this.fields.filter((f) => f !== this.stateRow).map((f) => f.attributeName.trim());
@@ -369,6 +399,10 @@ export class Draft {
         return "Each attribute needs a different, non-empty name.";
     }
     for (const row of this.selectedRows) {
+      // Attributes are copied as-is. Only the state has conversion controls.
+      if (this.jsonMode !== "values" && row !== this.stateRow && this.fields.includes(row)) continue;
+      if (this.append && this.original.some((item) => sameReading(item, row)))
+        return row.name + " is already added. Choose Number and a different number under Reading options.";
       if (!this.guide?.example && needsFormat(row) && !this.original.some((old) => old.key === row.key))
         return row.name + " · Choose how this website displays larger numbers.";
     }

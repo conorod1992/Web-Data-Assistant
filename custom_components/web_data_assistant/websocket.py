@@ -23,6 +23,7 @@ from .const import (
     CONF_URL,
     DATA_WEBSOCKET_REGISTERED,
     DOMAIN,
+    MAX_READINGS,
     MAX_RESPONSE_BYTES,
     SOURCE_JSON,
     SOURCE_SCRAPE,
@@ -433,7 +434,7 @@ async def websocket_preview_value(
         vol.Required("type"): f"{DOMAIN}/test_source",
         vol.Optional("entry_id"): str,
         vol.Required(CONF_SOURCE_TYPE): vol.In([SOURCE_JSON, SOURCE_SCRAPE]),
-        vol.Required(CONF_ENTITIES): vol.All([ENTITY_SCHEMA], vol.Length(min=1, max=100)),
+        vol.Required(CONF_ENTITIES): vol.All([ENTITY_SCHEMA], vol.Length(min=1, max=MAX_READINGS)),
         **COMMON_FIELDS,
     }
 )

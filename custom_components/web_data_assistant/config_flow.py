@@ -46,6 +46,8 @@ from .const import (
     DOMAIN,
     FAILURE_MODES,
     FAILURE_UNAVAILABLE,
+    MAX_READING_LENGTH,
+    MAX_READINGS,
     METHOD_GET,
     METHOD_POST,
     NUMBER_FORMATS,
@@ -231,7 +233,9 @@ class WebDataAssistantConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
         if user_input is not None:
             selected: list[str] = user_input.get("selected_values", [])
-            if not selected:
+            if len(selected) > MAX_READINGS:
+                errors["base"] = "too_many_readings"
+            elif not selected:
                 errors["base"] = "select_value"
             else:
                 entities: list[dict[str, Any]] = []
@@ -267,12 +271,15 @@ class WebDataAssistantConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         )
         return self.async_show_form(
             step_id="json_values",
-            data_schema=vol.Schema(
-                {
-                    vol.Required("selected_values"): SelectSelector(
-                        SelectSelectorConfig(options=options, multiple=True)
-                    )
-                }
+            data_schema=self.add_suggested_values_to_schema(
+                vol.Schema(
+                    {
+                        vol.Required("selected_values"): SelectSelector(
+                            SelectSelectorConfig(options=options, multiple=True)
+                        )
+                    }
+                ),
+                user_input or {},
             ),
             errors=errors,
             description_placeholders={
@@ -410,7 +417,7 @@ class WebDataAssistantConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 self._pending_html_match = None
                 self._html_matches = []
                 self._search_text = ""
-                if user_input.get("add_another"):
+                if user_input.get("add_another") and len(entities) < MAX_READINGS:
                     return await self.async_step_scrape_search()
                 return await self.async_step_behaviour()
 
@@ -431,7 +438,11 @@ class WebDataAssistantConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                                 options=list(NUMBER_FORMATS), translation_key="number_format"
                             )
                         ),
-                        vol.Required("add_another", default=False): bool,
+                        **(
+                            {vol.Required("add_another", default=False): bool}
+                            if len(entities) + 1 < MAX_READINGS
+                            else {}
+                        ),
                     }
                 ),
                 user_input or {},
@@ -520,19 +531,23 @@ class WebDataAssistantConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     def _friendly_json_name(display_path: str) -> str:
         """Turn a discovered JSON path into a friendly entity name."""
         leaf = display_path.rsplit(".", 1)[-1]
-        return leaf.replace("_", " ").replace("-", " ").strip().title() or "Web value"
+        name = leaf.replace("_", " ").replace("-", " ").strip().title()
+        return name[:MAX_READING_LENGTH].rstrip() or "Web value"
 
     @staticmethod
     def _unique_key(path: str, entities: list[dict[str, Any]]) -> str:
         """Create a stable unique entity key for the selected path."""
-        base = slugify(path.replace("/", "_")) or "root"
+        base = slugify(path.replace("/", "_"))[:MAX_READING_LENGTH] or "root"
         existing = {str(entity["key"]) for entity in entities}
         if base not in existing:
             return base
         index = 2
-        while f"{base}_{index}" in existing:
+        while True:
+            suffix = f"_{index}"
+            key = base[: MAX_READING_LENGTH - len(suffix)] + suffix
+            if key not in existing:
+                return key
             index += 1
-        return f"{base}_{index}"
 
     @staticmethod
     @callback

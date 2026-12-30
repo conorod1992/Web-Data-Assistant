@@ -2,7 +2,7 @@ import { html, nothing } from "lit";
 import { repeat } from "lit/directives/repeat.js";
 import "./selector.js";
 import { input, select, settings, status, error, check, listFields } from "./controls.js";
-import { dataType, operations, setOperation } from "./draft.js";
+import { dataType, operations, setOperation, sameReading } from "./draft.js";
 import { suggestedFormat, needsFormat } from "./metadata.js";
 import { request } from "./request.js";
 
@@ -29,19 +29,7 @@ export function choose(p, d, match, preserve = false) {
 
 export function add(p, d) {
   const row = d.pendingPage;
-  const repeated = d.pageRows.find(
-    (item) =>
-      item.selector === row.selector &&
-      Number(item.index || 0) === Number(row.index || 0) &&
-      item.operation === row.operation &&
-      (item.value_type === "number" ? (item.number_index ?? null) : null) ===
-        (row.value_type === "number" ? (row.number_index ?? null) : null) &&
-      (item.attribute || "") === (row.attribute || "") &&
-      item.embedded_path === row.embedded_path &&
-      (item.filter_path ?? null) === (row.filter_path ?? null) &&
-      (item.filter_value ?? "") === (row.filter_value ?? "") &&
-      (row.operation === "count" || (item.item_path ?? "") === (row.item_path ?? "")),
-  );
+  const repeated = d.pageRows.some((item) => sameReading(item, row));
   if (repeated) {
     d.error = "That page value has already been added.";
   } else {

@@ -35,7 +35,7 @@
       },
       "json_values": {
         "title": "Choose your readings",
-        "description": "We found {count} readings. Select one or more to create sensors. {limit_note}",
+        "description": "We found {count} readings. Choose up to 100 readings for this source. {limit_note}",
         "data": {
           "selected_values": "Values to create"
         }
@@ -115,6 +115,7 @@
       "invalid_url": "Enter a valid HTTP or HTTPS URL.",
       "invalid_headers": "Headers must be a valid JSON object.",
       "no_json_values": "We couldn’t find individual readings in this data. Check the link or use the full editor in the sidebar.",
+      "too_many_readings": "Choose up to 100 readings. You can add another source for the rest.",
       "select_value": "Select at least one value.",
       "text_not_found": "Copy the value again or try a shorter phrase. Some sites load readings later. The sidebar can also look for hidden data.",
       "duplicate_value": "That page element has already been added as a sensor.",

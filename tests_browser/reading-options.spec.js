@@ -357,6 +357,44 @@ test("duplicate pending selections cannot be silently ignored", async ({ page })
   expect(await calls(page, "update_source")).toEqual([]);
 });
 
+for (const source of ["json", "scrape"]) {
+  test("Add reading selects another price without duplicating one in " + source, async ({ page }) => {
+    const text = "Was £15.50 now £12.99";
+    const website = source === "scrape";
+    const location = website ? { selector: sample.selector, index: 0 } : { path: "/offer" };
+    const first = { key: "old", name: "Old", value_type: "number", number_index: 0, ...location };
+    const root = await mount(page, {
+      config: { source_type: source, entities: [first] },
+      replies: {
+        search_html: { matches: [{ ...sample, text }] },
+        preview_json: { values: [{ path: "/offer", preview: text, value_type: "str" }] },
+      },
+    });
+    await button(root.locator(".source-card").first(), "Add reading").click();
+    if (website) {
+      await field(root, "Value on the page").fill("£12.99");
+      await button(root, "Find this value").click();
+      await root.locator(".pick").click();
+    } else {
+      await button(root, "Show readings").click();
+      await root.getByRole("checkbox").check();
+      await button(root, "Continue").click();
+    }
+    await options(root);
+    await field(root, "Value type").selectOption("number");
+    const number = field(root, "Read number from");
+    await number.selectOption("0");
+    await expect(button(root, "Check readings")).toBeDisabled();
+    await expect(root.getByRole("alert")).toContainText("already added");
+    await number.selectOption("1");
+    await field(root, "Sensor name").fill("New");
+    await button(root, "Check readings").click();
+    await button(root, "Add to source").click();
+    const [msg] = await calls(page, "update_source");
+    expect(msg.entities).toMatchObject([first, { ...location, number_index: 1, name: "New" }]);
+  });
+}
+
 test("two prices in the same page element can be saved separately", async ({ page }) => {
   const p = await mount(page, {
     config: {
