@@ -38,6 +38,11 @@ class WebDataEntityConfig:
     value_type: str = VALUE_TEXT
     long_text_policy: str | None = None
     expected_match_count: int | None = None
+    number_index: int | None = None
+    pence: bool = False
+    decimals: int | None = None
+    word_match: str = "exact"
+    repeated_hour: str = "first"
     number_format: str = "auto"
     on_words: list[str] = field(default_factory=list)
     off_words: list[str] = field(default_factory=list)
@@ -79,6 +84,11 @@ class WebDataEntityConfig:
             value_type=kind,
             long_text_policy=data.get(CONF_LONG_TEXT_POLICY),
             expected_match_count=data.get("expected_match_count"),
+            number_index=data.get("number_index"),
+            pence=data.get("pence", False),
+            decimals=data.get("decimals"),
+            word_match=data.get("word_match", "exact"),
+            repeated_hour=data.get("repeated_hour", "first"),
             number_format=data.get("number_format", "auto"),
             on_words=list(data.get("on_words", [])),
             off_words=list(data.get("off_words", [])),
@@ -118,6 +128,16 @@ class WebDataEntityConfig:
             data[CONF_LONG_TEXT_POLICY] = self.long_text_policy
         if self.expected_match_count is not None:
             data["expected_match_count"] = self.expected_match_count
+        if self.number_index is not None:
+            data["number_index"] = self.number_index
+        if self.pence:
+            data["pence"] = self.pence
+        if self.decimals is not None:
+            data["decimals"] = self.decimals
+        if self.word_match != "exact":
+            data["word_match"] = self.word_match
+        if self.repeated_hour != "first":
+            data["repeated_hour"] = self.repeated_hour
         if self.number_format != "auto":
             data["number_format"] = self.number_format
         if self.on_words:

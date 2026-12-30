@@ -1,7 +1,15 @@
 import { html, nothing } from "lit";
 import { ifDefined } from "lit/directives/if-defined.js";
 import { repeat } from "lit/directives/repeat.js";
-import { classes, statistics, suggest, suggestedFormat } from "./metadata.js";
+import {
+  classes,
+  statistics,
+  suggest,
+  suggestedFormat,
+  numbersIn,
+  needsFormat,
+  numberExample,
+} from "./metadata.js";
 import { numericOp, operations, asEntity, setOperation } from "./draft.js";
 import { dayLink, httpAddress, rawHeaders, parseCurl } from "./request.js";
 
@@ -332,19 +340,24 @@ export function settings(p, row, kind = "json") {
   const type = row.value_type;
   const set = (k, v) => {
     row[k] = v;
+    if (k === "unit") row.pence = false;
     row.configured = true;
     if (k === "unit" && v.trim() && row.value_type === "text") {
       row.value_type = "number";
       row.device_class = row.state_class = "auto";
     }
     if (k === "value_type") {
-      if (v !== "number") row.unit = "";
+      if (v !== "number") {
+        row.unit = "";
+        row.pence = false;
+      }
       row.device_class = row.state_class = "auto";
     }
     p.touch();
   };
   const hint = suggest(row);
   const format = row.number_format || suggestedFormat(row);
+  const occurrences = numbersIn(row.sample?.preview);
   const types = {
     text: "Text",
     number: "Number",
@@ -374,6 +387,40 @@ export function settings(p, row, kind = "json") {
       type === "number"
         ? html`
             ${select("Number format", format, { auto: "Automatic", decimal_dot: "Decimal point · 1,234.56", decimal_comma: "Decimal comma · 1.234,56" }, (v) => set("number_format", v))}
+            ${select(
+              "Read number from",
+              row.number_index == null ? "whole" : String(row.number_index),
+              {
+                whole: "Entire value",
+                ...Object.fromEntries(
+                  Array.from(
+                    {
+                      length: Math.min(
+                        100,
+                        Math.max(1, occurrences.length, (row.number_index ?? 0) + 1),
+                      ),
+                    },
+                    (_, i) => [
+                      String(i),
+                      "Number " + (i + 1) + (occurrences[i] ? " · " + occurrences[i] : " in text"),
+                    ],
+                  ),
+                ),
+              },
+              (v) => {
+                row.number_index = v === "whole" ? null : Number(v);
+                set("number_format", suggestedFormat(row));
+              },
+            )}
+            ${select("Decimal places", row.decimals == null ? "" : String(row.decimals), { "": "Keep original precision", ...Object.fromEntries(Array.from({ length: 13 }, (_, i) => [i, String(i)])) }, (v) => set("decimals", v))}
+            ${
+              row.pence || ["p", "p/kWh"].includes(row.unit)
+                ? check("Convert pence to pounds", row.pence, (v) => {
+                    row.unit = (v ? "GBP" : "p") + (row.unit.endsWith("/kWh") ? "/kWh" : "");
+                    set("pence", v);
+                  })
+                : nothing
+            }
             ${select("What does this reading represent?", row.device_class || "auto", suggestions(devices, hint.deviceClass), (v) => set("device_class", v))}
             ${select("History and statistics", row.state_class || "auto", suggestions(statistics, hint.stateClass), (v) => set("state_class", v))}
           `
@@ -383,6 +430,7 @@ export function settings(p, row, kind = "json") {
     ${
       type === "binary" || type === "boolean"
         ? html`<div class="stack">
+            ${select("Match words by", row.word_match || "exact", { exact: "Exactly matches", prefix: "Starts with", contains: "Contains whole words" }, (v) => set("word_match", v))}
             <small
               >Open, yes and on already work, as do closed, no and off. Add other labels exactly as they
               appear, one per line. Capitalisation doesn’t matter.</small
@@ -405,6 +453,7 @@ export function settings(p, row, kind = "json") {
     }
     ${type === "date" ? select("Date order", row.date_format || "iso", { iso: "Year first · 2026-12-29", day_first: "Day first · 29/12/2026", month_first: "Month first · 12/29/2026" }, (v) => set("date_format", v)) : nothing}
     ${type === "timestamp" ? select("Time format", row.time_format || "auto", { auto: "Automatic", unix: "Unix seconds", unix_ms: "Unix milliseconds" }, (v) => set("time_format", v)) : nothing}
+    ${type === "timestamp" ? select("Repeated hour when clocks change", row.repeated_hour || "first", { first: "First occurrence", second: "Second occurrence", reject: "Require an offset" }, (v) => set("repeated_hour", v)) : nothing}
     ${type === "text" ? select("Long text handling", row.long_text_policy || "", { "": "Source default", ...policies }, (v) => set("long_text_policy", v)) : nothing}
   `;
   return html`<div class="grid">
@@ -461,13 +510,22 @@ export function settings(p, row, kind = "json") {
       !row.sample.stored &&
       !["int", "float", "NoneType"].includes(row.sample.value_type)
         ? html`<small class="number-hint"
-            >${format === "auto" ? "Does 1,234 mean 1234 or 1.234? Choose the site’s number format before saving." : format === "decimal_dot" ? "Using a decimal point, as in 1,234.56." : "Using a decimal comma, as in 1.234,56."}
-            ${guide ? "Change this in Reading options." : ""}</small
+            >${format === "auto" ? "Check the website’s format before saving." : format === "decimal_dot" ? "Using a decimal point, as in 1,234.56." : "Using a decimal comma, as in 1.234,56."}
+            ${guide && format !== "auto" ? "Change this in Reading options." : ""}</small
           >`
         : nothing
     }
-    ${type === "timestamp" ? html`<small>Automatic recognises ISO dates with times and 10 or 13 digit Unix timestamps. A time without an offset uses the Home Assistant time zone.</small>` : nothing}
-    ${type === "date" ? html`<small>For dates like 03/04/2026, choose the order used on the website.</small>` : nothing}
+    ${
+      needsFormat(row)
+        ? html`<div class="stack">
+            ${select("How does the website display larger numbers?", "", { "": "Choose the closest example", decimal_dot: "1,234.56 or 1 234.56", decimal_comma: "1.234,56 or 1 234,56" }, (v) => set("number_format", v))}
+            <small>Your display format looks like ${numberExample(p.hass.locale)}.</small>
+          </div>`
+        : nothing
+    }
+    ${type === "text" && occurrences.length > 0 ? html`<small>To use a number in this text, choose Number and select it under Read number from.</small>` : nothing}
+    ${type === "timestamp" ? html`<small>Automatic recognises RSS and ISO dates with times and 10 or 13 digit Unix timestamps. A time without an offset uses the Home Assistant time zone.</small>` : nothing}
+    ${type === "date" ? html`<small>Written dates like 29 December 2026 work with Year first. For dates like 03/04/2026, choose the order used on the website.</small>` : nothing}
     ${
       row.sample?.preview !== undefined &&
       !row.sample.stored &&

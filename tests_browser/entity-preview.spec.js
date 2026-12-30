@@ -156,6 +156,7 @@ test("preview shows current scraped value from the same entity payload", async (
   await shadow.getByRole("button", { name: "Find matches" }).click();
   await shadow.getByLabel("New sensor name").fill("Temperature");
   await shadow.getByLabel("New sensor unit (optional)").fill("°C");
+  await shadow.getByLabel("Number format",{exact:true}).selectOption("decimal_dot");
   await shadow.getByRole("button", { name: "Add sensor" }).click();
 
   const preview = shadow.locator(".ha-create-preview");
@@ -175,6 +176,7 @@ test("preview shows current scraped value from the same entity payload", async (
       selector: ".temperature",
       index: 0,
       value_type: "number",
+      number_format: "decimal_dot",
       unit: "°C",
       device_class: "temperature",
       state_class: "measurement",

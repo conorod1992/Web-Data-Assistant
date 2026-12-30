@@ -48,6 +48,7 @@ from .source import (
     ENTITY_SCHEMA,
     SOURCE_FIELDS,
     check_config,
+    fetch_kwargs,
     non_empty_text,
     source_data,
     verify_sample,
@@ -237,6 +238,9 @@ def _entry_snapshot(hass: HomeAssistant, entry: ConfigEntry) -> dict[str, Any]:
         "extraction_error_count": extraction_error_count,
         "extraction_issues": extraction_issues,
         "last_successful_update": last_successful_update,
+        "retry_at": coordinator.retry_at.isoformat()
+        if coordinator and coordinator.retry_at
+        else None,
         "last_checked": (
             coordinator.last_checked.isoformat()
             if coordinator and coordinator.last_checked
@@ -301,11 +305,29 @@ def _source_changed(
     return False
 
 
-async def _validate_update(hass: HomeAssistant, msg: dict[str, Any]) -> None:
-    """Always validate the definition. Allow explicit offline edits only."""
+async def _validate_update(hass: HomeAssistant, entry: ConfigEntry, msg: dict[str, Any]) -> None:
+    """Check all settings, then verify only readings affected by the edit."""
     await check_config(hass, msg)
     if not msg.get("save_unverified"):
-        await verify_sample(hass, msg)
+        old = entry.data
+        if (
+            msg[CONF_URL] != old[CONF_URL]
+            or msg[CONF_SOURCE_TYPE] != old[CONF_SOURCE_TYPE]
+            or fetch_kwargs(msg) != fetch_kwargs(old)
+        ):
+            await verify_sample(hass, msg)
+            return
+        stored = {e.key: e for e in map(WebDataEntityConfig.from_dict, old[CONF_ENTITIES])}
+        changed = [
+            i
+            for i, row in enumerate(msg[CONF_ENTITIES])
+            if WebDataEntityConfig.from_dict(row) != stored.get(row["key"])
+        ]
+        if changed:
+            subset = {**msg, CONF_ENTITIES: [msg[CONF_ENTITIES][i] for i in changed]}
+            await verify_sample(hass, subset)
+            for i, row in zip(changed, subset[CONF_ENTITIES], strict=True):
+                msg[CONF_ENTITIES][i] = row
 
 
 @websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/list_sources"})
@@ -371,7 +393,7 @@ async def websocket_update_source(
     if _source_changed(hass, entry, connection, msg):
         return
     try:
-        await _validate_update(hass, msg)
+        await _validate_update(hass, entry, msg)
     except (WebDataError, KeyError, TypeError, ValueError) as err:
         connection.send_error(msg["id"], getattr(err, "code", "validation_failed"), str(err))
         return
@@ -421,7 +443,7 @@ async def _validate_replacement_entity(
     entity: dict[str, Any],
 ) -> dict[str, Any]:
     """Validate one replacement without requiring sibling entities to work."""
-    draft = {**entry.data, CONF_ENTITIES: [entity]}
+    draft = {**entry.data, "entry_id": entry.entry_id, CONF_ENTITIES: [entity]}
     await check_config(hass, draft)
     await verify_sample(hass, draft)
     return draft[CONF_ENTITIES][0]

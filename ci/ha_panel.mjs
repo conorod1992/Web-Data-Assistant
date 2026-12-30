@@ -137,6 +137,7 @@ async function guidedSetup() {
   await screenshot("guide-location");
   await button("Continue").click();
   await expect(field("Sensor name")).toHaveValue("Dublin Temperature");
+  await field("How does the website display larger numbers?").selectOption("decimal_dot");
   await expect(root.locator("wda-value-preview")).toContainText("21 °C");
   await button("Check readings").click();
   await expect(root.locator(".result")).toContainText("21 °C");
@@ -152,7 +153,7 @@ async function guidedSetup() {
 
 async function checkExistingSource() {
   const station = root.locator(".source-card").filter({ hasText: "Local weather" });
-  await expect(station).toContainText("Waiting for a reading");
+  await expect(station).toContainText("The service sent no value");
   await expect(station).toContainText("Working");
   await station.getByRole("button", { name: "Edit", exact: true }).click();
   await expect(field("Source name")).toHaveValue("Local weather");
@@ -165,7 +166,7 @@ async function checkExistingSource() {
   await button("Check readings").click();
   await button("Add to source").click();
   await expect(station).toContainText("0.25");
-  await expect(station).toContainText("Waiting for a reading");
+  await expect(station).toContainText("The service sent no value");
   await button("Done").click();
   console.log("HA rename, editing with a null reading and price history settings passed");
 }
@@ -175,6 +176,28 @@ try {
   await expect(root.locator(".source-card")).toHaveCount(1, { timeout: 15000 });
   await expect(root.locator(".reading").first()).toContainText("69.8");
   await screenshot("initial");
+  // Exercise an actual cached HA route before going Back, not just history entries.
+  const sidebar = page.locator("ha-sidebar");
+  const home = sidebar.locator("a[href]").first();
+  const prior = await home.getAttribute("href");
+  await home.click();
+  await expect(root).toHaveCount(0);
+  await expect(page).toHaveURL(new RegExp(new URL(prior, page.url()).pathname));
+  await sidebar.locator('a[href="/web-data-assistant"]').click();
+  await button("Add a web sensor").click();
+  await root.getByRole("button", { name: /In a data link/ }).click();
+  await field("Data link").fill(url);
+  const back = page.waitForEvent("dialog");
+  await page.evaluate(() => history.back());
+  await (await back).dismiss();
+  await expect(field("Data link")).toHaveValue(url);
+  const exit = page.waitForEvent("dialog");
+  await page.evaluate(() => history.back());
+  await (await exit).accept();
+  await expect(root).toHaveCount(0);
+  await page.evaluate(() => history.forward());
+  await expect(button("Add a web sensor")).toBeVisible();
+  console.log("Back and Forward with a cached HA panel passed");
   await button("Add a web sensor").click();
   await button("Full editor").click();
   await field("Source name").fill("Kitchen");
@@ -183,6 +206,7 @@ try {
   await root.locator('.json-check[data-path="/temp"]').check();
   await root.locator(".json-unit").pressSequentially("°C");
   await expect(root.locator("wda-value-preview")).toContainText("21");
+  await field("How does the website display larger numbers?").selectOption("decimal_dot");
   await screenshot("editing");
   await button("Test readings").click();
   await expect(root.locator(".save")).toContainText("Readings verified");

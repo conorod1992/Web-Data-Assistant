@@ -27,7 +27,7 @@ Select **Add a web sensor**. Start with **On a website** if you normally visit a
 3. **Name your sensor.** Check the suggested name, unit and preview. Use **Reading options** to change how Home Assistant interprets the value. Choose **Check readings** to test a fresh response.
 4. **Review and create.** Confirm the reading and update interval. Open **Change update settings** to rename the source or decide what happens when it goes offline. Select **Create sensor** or **Create sensors**.
 
-After saving, open the sensor to check it in Home Assistant, choose **Add another reading** to reuse the same connection, or select **Done**. Back keeps your selections within the guide. Changing the link or starting a new search can replace them, so the guide asks first. You can also select **Add reading** on any saved source.
+After saving, open the sensor to check it in Home Assistant, choose **Add another reading** to reuse the same connection, or select **Done**. Back keeps your selections within the guide. Changing the link or starting a new search can replace them, so the guide asks first. You can also select **Add reading** on any saved source. A broken reading can stay in place while you add or fix another one. Changing the address or connection details checks all readings again.
 
 If Home Assistant suspends a hidden tab while you copy a value, select **Continue setup** when you return. The draft stays in memory in that tab for the same signed-in connection. Browser Back and sidebar navigation ask before discarding changes. Reloading or closing the tab clears the draft. The panel never puts your unfinished request in browser storage or history.
 
@@ -70,11 +70,11 @@ Filters use exact, case-sensitive equality on a scalar. An item without the filt
 
 ## Web page readings
 
-For most pages the guide finds the reading automatically. To fine-tune the match, open **Full editor → Web page**.
+For most pages the guide finds the reading automatically. It joins split prices such as `£12` and `.99` across tags and skips elements hidden with `hidden` or inline `display: none` and `visibility: hidden`. It cannot evaluate external stylesheets. To fine-tune the match, open **Full editor → Web page**.
 
 1. Select **Open page** to inspect the site in another tab. Paste the current text, such as `14.6 °C`, and select **Find matches**. Search accepts tabs, repeated spaces, decimals split across markup and either `14.6°C` or `14.6 °C`. Your reading keeps its punctuation, including the space after a comma in `Dec 29, 2026`.
 2. If several elements match, choose by context. Matches are buttons you can reach with Tab and activate with Enter or Space.
-3. Name the reading, check its type and unit, then choose **Add sensor**. Repeat for other readings from this page. HA fetches and parses the page once per polling cycle.
+3. Name the reading, check its type and unit, then choose **Add sensor**. Saving also includes a named selection if you skipped this button. To leave it out, choose **Discard selected reading**. Repeat for other readings from this page. HA fetches and parses the page once per polling cycle.
 4. Choose how to handle changes in a list. For a top headline, choose a selector covering the headlines and select **First**. **Strict** detects a changed number of matches. **Flexible** keeps a fixed index. See the [selector guide](docs/selector-options.md) for examples and custom CSS.
 
 The setup text helps find the element. Later polls use the stored selector, so the text can change.
@@ -94,9 +94,13 @@ The integration never executes site scripts. If the browser downloads the readin
 | Date | A native date such as `2026-12-29`. For `03/04/2026`, choose **Day first** or **Month first**. |
 | Date and time | An ISO timestamp or a Unix time. Automatic detects 10-digit seconds and 13-digit milliseconds. For other lengths, select the time format explicitly. |
 
-Boolean readings accept `1/0`, `true/false`, `yes/no`, `on/off`, `open/closed` and `active/inactive`. Under **Reading options**, add other phrases for each state, one per line. For example, use `Open now` for on and `Back later` for off. The complete phrase must match. Capitalisation does not matter. Unknown phrases are reported as reading errors.
+Boolean readings accept `1/0`, `true/false`, `yes/no`, `on/off`, `open/closed` and `active/inactive`. Under **Reading options**, add other phrases for each state, one per line. For example, use `Open now` for on and `Back later` for off. Exact matching is the default. Choose **Starts with** for labels like `Closed · Opens 9am` or **Contains whole words** for a status inside a sentence. Capitalisation does not matter. Phrases matching both states or neither are reported as reading errors.
 
-A date and time without an offset uses the Home Assistant time zone. If the clocks skip that time or repeat it, include an explicit offset such as `+01:00` or `Z` to identify the instant.
+The default date setting also accepts English dates such as `29 December 2026` and `Dec 29, 2026`. Date and time accepts RSS timestamps such as `Tue, 29 Dec 2026 14:30:00 GMT`. A time without an offset uses the Home Assistant time zone. A repeated hour defaults to the first occurrence. Under **Reading options**, choose the second occurrence or require an explicit offset instead. A skipped local time needs an offset.
+
+For a number surrounded by words, choose **Number → Read number from** and select the value by its position. For `Was £15.50 now £12.99`, choose the second number and check the preview. Keep the website’s order in mind. For `1,234 reviews`, select the first number and choose its format. **Decimal places** optionally rounds the stored result, including after calculating an average. Leave it at **Keep original precision** to preserve the value.
+
+The guide recognises prices like `From £12.99`, `£12.99 inc VAT`, `US$12.99`, `129 kr` and `12,99 zł`. A reading in pence keeps its original unit by default. Choose **Convert pence to pounds** to turn `25.3 p/kWh` into `0.253 GBP/kWh`. Review the preview before saving.
 
 **Number format** uses the same conversion during preview, validation and polling. Enter the matching source unit to remove its suffix. For prices, use the matching currency symbol or a recognised code such as `GBP`, `EUR` or `USD`. A price cannot be converted into a different currency or measurement. Minus signs and grouped digits are supported. The number shown beside the field is the native reading. HA can display it in a different unit.
 
@@ -112,7 +116,7 @@ A date and time without an offset uses the Home Assistant time zone. If the cloc
 | `1,234` | Decimal point | 1234 |
 | `1,234` | Decimal comma | 1.234 |
 
-Check the suggested number format before saving. For example, after `9.87 kWh` the panel reads `12.345 kWh` as 12.345. For `£999` it suggests a decimal point so a later `£1,049` becomes 1049. If the sample gives too little information, choose the site's format under **Reading options**. Automatic leaves ambiguous text such as `1,234` unresolved without a reliable convention. Native JSON numbers are unambiguous.
+Check the suggested number format before saving. For example, after `9.87 kWh` the panel reads `12.345 kWh` as 12.345. For `£999` it suggests a decimal point so a later `£1,049` becomes 1049. When a new reading contains a whole number as text, the panel asks which example matches the website if it cannot tell. For `$999` or `950 kWh`, choose `1,234.56` if the next value could be `1,049` for one thousand and forty-nine. Confirmed and learned formats survive restarts. Automatic leaves ambiguous text such as `1,234` unresolved without a reliable convention. Native JSON numbers are unambiguous.
 
 New numeric readings labelled as a price or tariff, and readings with a recognised currency or rate such as `EUR/kWh`, use **Measurement** so Home Assistant can keep long-term statistics. Existing settings stay in place. To enable statistics on an older price sensor, choose **Edit**, set its value type to **Number** and select **Measurement** under **History and statistics**.
 
@@ -126,6 +130,7 @@ HA states have a 255-character limit. The default truncates longer text and keep
 - POST detects valid JSON objects and arrays automatically. Choose JSON, form-encoded text, plain text or custom Content-Type explicitly when needed. A configured Content-Type header takes precedence. Enter form bodies already encoded, for example `town=Dublin&day=1`.
 - **Paste cURL or use today’s date** accepts a single literal HTTP(S) request. The importer understands quotes, line continuations, `-X`, `-H`, `-A`, `--url`, `-d`, `--data`, `--data-raw`, `--data-binary` and `--json`. It fills the form locally. It never runs a shell or reads files. Check the URL, headers and body before use.
 - Insert `{today}` in a URL path or query for HA’s local date, or combine `{yyyy}`, `{mm}` and `{dd}`. For example, `https://example.org/prices?day={today}` changes at the first request after local midnight. Other expressions are not evaluated.
+- A public GET can follow redirects to a different origin without carrying custom request data. If a request includes custom headers, sign-in details in the address or a POST body, use the final address directly. The integration blocks redirects to another origin for those requests and blocks redirects from HTTPS to HTTP.
 - Requests time out after 20 seconds. Responses are limited to 2,000,000 bytes. HA honours byte-order marks, HTTP encodings and HTML character-set declarations. Polling intervals range from 1 to 1,440 minutes.
 - **Use read-only endpoints.** Loading, testing, saving, reloading and polling can each send real requests, including POST. Saving without verification still lets HA try the source during reload.
 
@@ -169,6 +174,8 @@ Under **When an update fails**, choose what Home Assistant should show.
 Retention uses the original native value, unit and last successful time, including across offline restarts. Clearing the maximum age in the panel or **Configure** removes the expiry. A configured limit is enforced at the deadline. After upgrading, an old display-only reading in a different unit stays unavailable until a successful fetch.
 
 Each retained reading has its own age. Successful updates to other readings cannot extend it. HA hides extra attributes on unavailable entities. Each source therefore has a **Source status** diagnostic sensor with states `ok`, `source_error` and `extraction_error`. Its error attributes and the panel remain available for troubleshooting. HA Repairs warns when the same reading fails two checks in a row or the source fails three consecutive times. The panel shows the first failure immediately. Warnings clear on recovery.
+
+When a site responds with HTTP 429, the source waits before checking again. Each consecutive refusal doubles the polling delay up to a day. A longer `Retry-After` can extend the wait. The card shows the next check and temporarily disables manual refresh. A successful response restores the normal schedule.
 
 GET polls can reuse `ETag` and `Last-Modified`. A valid `304 Not Modified` counts as successful contact. Validators reset on a new dated URL or restart. The latest success time is tracked outside ordinary live state attributes, so unchanged polls do not trigger plain state-change automations or add timestamp-only history. During retention, `source_available` is false and `last_successful_update` identifies the retained sample.
 

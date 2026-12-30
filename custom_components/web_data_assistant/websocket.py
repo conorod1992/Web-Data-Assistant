@@ -420,6 +420,8 @@ async def websocket_preview_value(
     config = WebDataEntityConfig.from_dict(msg["entity"])
     try:
         value = convert_value(msg["value"], config, dt_util.DEFAULT_TIME_ZONE)
+        if config.decimals is not None and type(value) in (float, int):
+            value = round(value, config.decimals)
     except ValueError as err:
         connection.send_error(msg["id"], "invalid_value", str(err))
         return

@@ -38,7 +38,7 @@ class Weather(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(
                 (
-                    '<meta charset="windows-1252"><p id="cost">£12<span>.99</span></p><div>In stock</div><div>In stock</div>'
+                    '<meta charset="windows-1252"><p id="cost"><span>£12</span> \n <span>.99</span></p><div>In stock</div><div>In stock</div>'
                     '<script type="application/ld+json">{"town":"Dublin"}</script>'
                 ).encode("cp1252")
             )

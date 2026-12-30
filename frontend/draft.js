@@ -1,4 +1,4 @@
-import { normalizeUnit, resolved, suggestedFormat } from "./metadata.js";
+import { normalizeUnit, resolved, suggestedFormat, needsFormat } from "./metadata.js";
 import { request } from "./request.js";
 
 export const slug = (s) =>
@@ -89,6 +89,9 @@ export function asEntity(row) {
     if (row.unit?.trim()) item.unit = normalizeUnit(row.unit);
     const format = row.number_format || suggestedFormat(row);
     if (format !== "auto") item.number_format = format;
+    if (row.number_index != null) item.number_index = Number(row.number_index);
+    if (row.decimals != null && row.decimals !== "") item.decimals = Number(row.decimals);
+    if (row.pence) item.pence = true;
     Object.assign(item, resolved(row));
   } else if (
     value_type === "binary" &&
@@ -98,6 +101,7 @@ export function asEntity(row) {
     item.device_class = row.device_class;
   }
   if (value_type === "binary" || value_type === "boolean") {
+    if (row.word_match && row.word_match !== "exact") item.word_match = row.word_match;
     for (const key of ["on_words", "off_words"]) {
       const words = (row[key] || []).map((s) => s.trim()).filter(Boolean);
       if (words.length) item[key] = words;
@@ -107,6 +111,8 @@ export function asEntity(row) {
     item.date_format = row.date_format;
   if (value_type === "timestamp" && row.time_format && row.time_format !== "auto")
     item.time_format = row.time_format;
+  if (value_type === "timestamp" && row.repeated_hour && row.repeated_hour !== "first")
+    item.repeated_hour = row.repeated_hour;
   return item;
 }
 
@@ -356,6 +362,10 @@ export class Draft {
       if (names.length > 250) return "Choose at most 250 attributes.";
       if (names.some((k) => !k) || new Set(names).size !== names.length)
         return "Each attribute needs a different, non-empty name.";
+    }
+    for (const row of this.selectedRows) {
+      if (!this.guide?.example && needsFormat(row) && !this.original.some((old) => old.key === row.key))
+        return row.name + " · Choose how this website displays larger numbers.";
     }
     const entities = this.entities();
     if (entities.length + (this.append ? this.original.length : 0) > 100)

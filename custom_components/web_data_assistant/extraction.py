@@ -21,10 +21,30 @@ from .models import (
     WebDataEntityConfig,
 )
 from .selector_candidates import SelectorGenerator
-from .values import attribute_names, convert_value, number_format, parse_number
+from .values import (
+    attribute_names,
+    convert_value,
+    number_format,
+    numeric_sample,
+    parse_number,
+    read_number,
+)
 
 _TEXT_BREAKS = {
     "br",
+    "header",
+    "main",
+    "footer",
+    "nav",
+    "aside",
+    "figure",
+    "figcaption",
+    "address",
+    "blockquote",
+    "form",
+    "ul",
+    "ol",
+    "table",
     "div",
     "dl",
     "dt",
@@ -147,9 +167,31 @@ def _normalise_text(value: str) -> str:
     return " ".join(value.split()).strip()
 
 
+_HIDDEN_STYLE = re.compile(
+    r"(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*hidden)\s*(?:!important\s*)?(?:;|$)", re.I
+)
+
+
+def _hidden(tag: Tag) -> bool:
+    return (
+        tag.name in _NON_VISIBLE_TEXT_TAGS
+        or tag.has_attr("hidden")
+        or bool(_HIDDEN_STYLE.search(tag.get("style", "")))
+    )
+
+
 def _joined_text(chunks: list[str]) -> str:
-    """Join inline fragments without deleting spaces present in the document."""
-    return _normalise_text("".join(chunks))
+    """Join fractional fragments across markup, never inside ordinary prose."""
+    joined = []
+    for chunk in chunks:
+        if joined and re.match(r"^[.,]\d", chunk):
+            end = len(joined)
+            while end and not joined[end - 1].strip():
+                end -= 1
+            if end and joined[end - 1][-1].isdigit():
+                del joined[end:]
+        joined.append(chunk)
+    return _normalise_text("".join(joined))
 
 
 _UNIT_SPACE = re.compile(r"(?<=\d) (?=[°%μµa-z])|(?<=[£€$₹]) (?=\d)")
@@ -169,7 +211,7 @@ def _visible_text(tag: Tag) -> str:
         if child is None:
             chunks.append(" ")
         elif isinstance(child, Tag):
-            if child.name in _NON_VISIBLE_TEXT_TAGS:
+            if _hidden(child):
                 continue
             if child.name in _TEXT_BREAKS:
                 chunks.append(" ")
@@ -190,7 +232,7 @@ def _smallest_text_matches(soup: BeautifulSoup, search_text: str) -> list[Tag]:
         tag, children, chunks, matched = stack[-1]
         child = next(children, None)
         if isinstance(child, Tag):
-            if child.name not in _NON_VISIBLE_TEXT_TAGS:
+            if not _hidden(child):
                 stack.append((child, iter(child.children), [], False))
         elif child is None:
             stack.pop()
@@ -199,7 +241,7 @@ def _smallest_text_matches(soup: BeautifulSoup, search_text: str) -> list[Tag]:
             if not matched and chunks:
                 spaced = _search_text(" ".join(chunks))
                 if needle in spaced or (
-                    len(chunks) > 1 and needle in _search_text("".join(chunks))
+                    len(chunks) > 1 and needle in _search_text(_joined_text(chunks))
                 ):
                     matches.append(tag)
                     matched = True
@@ -226,11 +268,11 @@ def _context_for_tag(tag: Tag) -> str:
             break
         if len(parent.contents) > 100:
             break
-        text = _normalise_text(parent.get_text(" ", strip=True))
-        if text and text != _normalise_text(tag.get_text(" ", strip=True)):
+        text = _visible_text(parent)
+        if text and text != _visible_text(tag):
             return _preview(text)
         current = parent
-    return _preview(tag.get_text(" ", strip=True))
+    return _preview(_visible_text(tag))
 
 
 def find_html_text_matches(html: str, search_text: str) -> list[HtmlMatch]:
@@ -380,12 +422,13 @@ def _calculate(items: list[Any], entity: WebDataEntityConfig) -> tuple[Any, str]
     """Use a consistent format and never turn incomplete data into a partial total."""
     if None in items:
         return None, "auto"
+    items = [numeric_sample(item, entity) for item in items]
     fmt = entity.number_format
     if fmt == "auto":
         hints = {number_format(item, entity.unit) for item in items} - {"auto"}
         if len(hints) == 1:
             fmt = hints.pop()
-    numbers = [parse_number(item, entity.unit, fmt) for item in items]
+    numbers = [read_number(item, entity, fmt) for item in items]
     return _CALCULATIONS[entity.operation](numbers), fmt
 
 
@@ -406,14 +449,18 @@ def _store(
     try:
         if raw is not None and entity.operation in _CALCULATIONS:
             raw, fmt = _calculate(raw, entity)
-        value = convert_value(raw, entity, zone)
+            value = None if raw is None else parse_number(raw)
+        else:
+            value = convert_value(raw, entity, zone)
+        if entity.decimals is not None and type(value) in (float, int):
+            value = round(value, entity.decimals)
     except ValueError as err:
         result.extraction_errors[entity.key] = str(err)
         result.error_codes[entity.key] = "number" if entity.unit else entity.value_type
         return
     result.values[entity.key] = value
     if entity.number_format == "auto" and type(value) in (float, int):
-        fmt = fmt or number_format(raw, entity.unit)
+        fmt = fmt or number_format(numeric_sample(raw, entity), entity.unit)
         if fmt != "auto":
             result.number_formats[entity.key] = fmt
 

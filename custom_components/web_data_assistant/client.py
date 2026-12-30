@@ -5,6 +5,10 @@ from __future__ import annotations
 import asyncio
 import codecs
 import re
+from contextlib import asynccontextmanager
+from datetime import datetime
+from email.utils import parsedate_to_datetime
+from math import ceil
 from typing import Any
 
 import aiohttp
@@ -12,6 +16,7 @@ from bs4.dammit import EncodingDetector
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.util import dt as dt_util
+from yarl import URL
 
 from .const import DEFAULT_REQUEST_TIMEOUT, MAX_RESPONSE_BYTES, METHOD_GET
 from .json_data import load_json
@@ -25,9 +30,16 @@ class WebDataError(Exception):
 class WebDataConnectionError(WebDataError):
     """Raised when a source cannot be reached successfully."""
 
-    def __init__(self, message: str, *, status: int | None = None) -> None:
+    def __init__(
+        self, message: str, *, status: int | None = None, retry_after: int | None = None
+    ) -> None:
         super().__init__(message)
         self.status = status
+        self.retry_after = retry_after
+
+
+class WebDataRedirectError(WebDataConnectionError):
+    """A redirect cannot be followed safely."""
 
 
 class WebDataResponseError(WebDataError):
@@ -101,6 +113,33 @@ def decode_body(body: bytes, charset: str | None, parse_json: bool) -> str:
         return body.decode("utf-8", errors="replace")
 
 
+def retry_seconds(value: str, now: datetime) -> int | None:
+    """Parse both forms of HTTP Retry-After without trusting unbounded input."""
+    try:
+        if value.isascii() and value.isdigit():
+            return min(int(value), 86400 * 365)
+        date = parsedate_to_datetime(value)
+        return max(0, min(ceil((date - now).total_seconds()), 86400 * 365))
+    except (ValueError, TypeError, OverflowError):
+        return None
+
+
+def redirect_target(current: URL, location: str, sensitive: bool) -> URL:
+    """Validate every hop before issuing a request, including changes of port."""
+    target = current.join(URL(location))
+    if (
+        target.scheme not in {"http", "https"}
+        or not target.host
+        or target.user is not None
+        or (current.scheme == "https" and target.scheme != "https")
+        or (target.origin() != current.origin() and sensitive)
+    ):
+        raise WebDataRedirectError(
+            "Unsafe redirect blocked. Check the service’s final address before reconnecting."
+        )
+    return target
+
+
 class WebDataClient:
     """Small Home Assistant-aware HTTP client shared by setup and coordinators."""
 
@@ -108,6 +147,36 @@ class WebDataClient:
         """Initialise the client."""
         self._hass = hass
         self._session = async_get_clientsession(hass)
+
+    @asynccontextmanager
+    async def _request(self, method: str, url: str, sensitive: bool, **kwargs: Any):
+        """Keep redirects inside the original request timeout and close every hop."""
+        current = URL(url)
+        changed_origin = False
+        for _ in range(10):
+            async with self._session.request(
+                method, str(current), allow_redirects=False, **kwargs
+            ) as response:
+                if response.status not in (301, 302, 303, 307, 308) or not response.headers.get(
+                    "Location"
+                ):
+                    yield response, changed_origin
+                    return
+                target = redirect_target(current, response.headers["Location"], sensitive)
+                if target.origin() != current.origin():
+                    # Even conditional validators belong to the previous origin.
+                    changed_origin = True
+                    kwargs["headers"] = None
+                if method == "POST" and response.status in (301, 302, 303):
+                    method = "GET"
+                    kwargs.pop("data", None)
+                    kwargs["headers"] = {
+                        k: v
+                        for k, v in (kwargs["headers"] or {}).items()
+                        if k.lower() != "content-type"
+                    }
+                current = target
+        raise WebDataRedirectError("Too many redirects. Check the final address.")
 
     async def async_fetch(
         self,
@@ -141,12 +210,13 @@ class WebDataClient:
 
         try:
             async with asyncio.timeout(DEFAULT_REQUEST_TIMEOUT):
-                async with self._session.request(
+                async with self._request(
                     method.upper(),
                     url,
+                    bool(headers) or method.upper() != METHOD_GET or URL(url).user is not None,
                     **request_kwargs,
-                ) as response:
-                    if response.status == 304 and conditional_request:
+                ) as (response, changed_origin):
+                    if response.status == 304 and conditional_request and not changed_origin:
                         return FetchResponse(
                             status=304,
                             content_type=response.headers.get("Content-Type", ""),
@@ -164,7 +234,13 @@ class WebDataClient:
                             404: ". Check the address. The page may have moved.",
                         }.get(response.status, "")
                         raise WebDataConnectionError(
-                            f"Source returned HTTP {response.status}{hint}", status=response.status
+                            f"Source returned HTTP {response.status}{hint}",
+                            status=response.status,
+                            retry_after=retry_seconds(
+                                response.headers.get("Retry-After", ""), dt_util.utcnow()
+                            )
+                            if response.status == 429
+                            else None,
                         )
 
                     if (
@@ -189,8 +265,10 @@ class WebDataClient:
                     text = decode_body(body, response.charset, parse_json)
                     content_type = response.headers.get("Content-Type", "")
                     status = response.status
-                    response_etag = response.headers.get("ETag")
-                    response_last_modified = response.headers.get("Last-Modified")
+                    response_etag = None if changed_origin else response.headers.get("ETag")
+                    response_last_modified = (
+                        None if changed_origin else response.headers.get("Last-Modified")
+                    )
         except TimeoutError as err:
             raise WebDataConnectionError("The request timed out") from err
         except (aiohttp.ClientError, ValueError, UnicodeError) as err:

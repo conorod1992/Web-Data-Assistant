@@ -79,7 +79,22 @@ async def verify_upgrade(hass, url, initial):
                     "source_name": f"Stored {kind}",
                     "source_type": kind,
                     "url": url.rsplit("/", 1)[0] + path,
-                    "entities": [entity],
+                    "entities": [entity]
+                    + (
+                        [
+                            {
+                                "key": "price",
+                                "name": "Price",
+                                "selector": "#cost",
+                                "index": 0,
+                                "value_type": "number",
+                                "unit": "GBP",
+                                "number_format": "decimal_dot",
+                            }
+                        ]
+                        if kind == "scrape" and Path(hass.config.config_dir).name == "0.7.0"
+                        else []
+                    ),
                     "scan_interval": 5,
                     "failure_mode": "unavailable",
                 },
@@ -115,11 +130,17 @@ async def verify_upgrade(hass, url, initial):
         assert state.state == ("8" if kind == "json" else "In stock"), state
         if kind == "json":
             assert state.attributes["city"] == "Dublin"
+        extras = set()
+        if kind == "scrape" and Path(hass.config.config_dir).name == "0.7.0":
+            price_key = f"{entry.entry_id}_price"
+            price = registry.async_get_entity_id("sensor", DOMAIN, price_key)
+            assert hass.states.get(price).state == "12.99"
+            extras.add(price_key)
         if not initial:
             assert entry.runtime_data.update_interval.total_seconds() == 19 * 60
             assert {
                 row.unique_id for row in er.async_entries_for_config_entry(registry, entry.entry_id)
-            } == {unique_id, f"{entry.entry_id}:source_status"}
+            } == {unique_id, f"{entry.entry_id}:source_status", *extras}
         saved[entry.entry_id] = [
             entry.title,
             dict(entry.data),

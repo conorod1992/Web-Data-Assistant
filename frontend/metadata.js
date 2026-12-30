@@ -2,9 +2,10 @@
 // Never suggest a type based on a name alone when its unit contradicts it.
 import units from "./units.json" with { type: "json" };
 
-export const normalizeUnit = (unit) => unit.trim().replaceAll("µ", "μ");
+export const normalizeUnit = (unit) =>
+  unit.trim().replaceAll("µ", "μ").replace("º", "°").replace(/^m3$/, "m³").replace(/^m2$/, "m²");
 const currency =
-  /^(?:(?:EUR|GBP|USD|CAD|AUD|NZD|HKD|SGD|MXN|TWD|JPY|CNY|INR|KRW|RUB|TRY|THB|UAH|ILS|VND|PHP|CHF|NOK|SEK|DKK|PLN|ZAR)|\p{Sc})(?:\/\S+)?$/u;
+  /^(?:(?:EUR|GBP|USD|CAD|AUD|NZD|HKD|SGD|MXN|TWD|JPY|CNY|INR|KRW|RUB|TRY|THB|UAH|ILS|VND|PHP|CHF|NOK|SEK|DKK|PLN|ZAR|kr|zł|p)|\p{Sc})(?:\/\S+)?$/u;
 export const isPrice = (unit) => currency.test(unit);
 export const classes = [
   ["temperature", "Temperature"],
@@ -47,12 +48,46 @@ export const statistics = {
   total_increasing: "Total increasing",
 };
 
-// The backend verifies the full reading before saving. For a selected sample
-// make the likely format visible now, including a price with no punctuation.
+// Show the user's HA preference as a reference. Only the site determines the parser.
+export function numberExample(locale) {
+  const examples = {
+    comma_decimal: "12,345.67",
+    decimal_comma: "12.345,67",
+    space_comma: "12 345,67",
+    quote_decimal: "12’345.67",
+    none: "12345.67",
+  };
+  return examples[locale?.number_format] || new Intl.NumberFormat(locale?.language).format(12345.67);
+}
+
+// Keep this ordered selection in sync with _TOKEN in values.py.
+export function numbersIn(text) {
+  return (
+    String(text)
+      .slice(0, 4096)
+      .match(
+        /[-+−]?(?:(?:US\$|[£$€¥₹]|(?<![A-Za-z])(?:GBP|USD|EUR|INR|JPY))\s*[-+−]?)?(?:\d{1,3}(?:[ \u00a0\u202f]\d{3})+(?:[.,]\d+)?|\d+(?:[.,]\d+)*|[.,]\d+)(?:[eE][+-]?\d+)?(?:p(?=\/|\b))?/g,
+      ) || []
+  );
+}
+
+export function needsFormat(row) {
+  return (
+    row.value_type === "number" &&
+    (!row.operation || row.operation === "unique") &&
+    row.sample &&
+    !row.sample.stored &&
+    !["int", "float", "NoneType"].includes(row.sample.value_type) &&
+    /\d/.test(row.sample.preview) &&
+    (row.number_format || suggestedFormat(row)) === "auto"
+  );
+}
+
 export function suggestedFormat(row) {
   const sample = row.sample;
   if (!sample || ["int", "float"].includes(sample.value_type)) return "auto";
-  const number = String(sample.preview)
+  const raw = row.number_index == null ? sample.preview : numbersIn(sample.preview)[row.number_index];
+  const number = String(raw)
     .match(/[.,]?[0-9][0-9., ]*/)?.[0]
     .trim();
   if (!number) return "auto";
@@ -64,9 +99,7 @@ export function suggestedFormat(row) {
     if (number.includes(","))
       return number.indexOf(",") === number.lastIndexOf(",") ? "decimal_comma" : "decimal_dot";
   }
-  return /^(GBP|INR|£|₹)(\/|$)/.test(row.unit || "") || /£|₹|GBP|INR/.test(sample.preview)
-    ? "decimal_dot"
-    : "auto";
+  return /^(GBP|INR|£|₹)(\/|$)/.test(row.unit || "") || /£|₹|GBP|INR/.test(raw) ? "decimal_dot" : "auto";
 }
 
 export function suggest(row) {

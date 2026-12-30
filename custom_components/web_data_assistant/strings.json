@@ -109,6 +109,8 @@
       }
     },
     "error": {
+      "unsafe_redirect": "The website redirected the request. Check the final address with the provider before entering your sign-in details.",
+      "rate_limited": "The service has received too many requests. Wait before trying again.",
       "cannot_connect": "The source could not be reached or returned an error.",
       "invalid_url": "Enter a valid HTTP or HTTPS URL.",
       "invalid_headers": "Headers must be a valid JSON object.",
@@ -116,6 +118,7 @@
       "select_value": "Select at least one value.",
       "text_not_found": "Copy the value again or try a shorter phrase. Some sites load readings later. The sidebar can also look for hidden data.",
       "duplicate_value": "That page element has already been added as a sensor.",
+      "choose_format": "Choose the number format used on the website, even if the current value is a whole number.",
       "invalid_number": "The selected value does not match that unit or number format.",
       "unauthorized": "The service rejected your access key (401). Check your key or sign-in details in connection settings.",
       "forbidden": "The website denied access (403). Check your permissions. It may block Home Assistant.",

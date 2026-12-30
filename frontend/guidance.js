@@ -40,6 +40,8 @@ const quantities = new Map([
   ["hPa", "Pressure"],
   ["mm", "Rainfall"],
   ["kg", "Weight"],
+  ["m³", "Volume"],
+  ["m²", "Area"],
   ["μg/m³", "Concentration"],
   ["GBP", "Price"],
   ["EUR", "Price"],
@@ -48,12 +50,18 @@ const quantities = new Map([
 ]);
 
 export function infer(sample) {
-  const text = sample.preview.trim();
+  const text = sample.preview.trim().replace(/^US\$/, "USD");
   if (["int", "float"].includes(sample.value_type)) return { value_type: "number" };
+  if (/^(?:From\s+)?[£€$¥₹]\s*\d+(?:[.,]\d+)*(?:\s+inc VAT)?$/i.test(text) && /From|VAT/i.test(text))
+    return { ...infer({ preview: text.replace(/^From\s+|\s+inc VAT$/gi, "") }), number_index: 0 };
   if (/^(open|closed) now$/i.test(text))
     return { value_type: "binary", label: "Status", on_words: ["Open now"], off_words: ["Closed now"] };
   if (/^(on|off|open|closed|true|false|yes|no|active|inactive)$/i.test(text))
     return { value_type: "binary", label: "Status" };
+  if (/^(?:\d{1,2} [A-Za-z]+|[A-Za-z]+ \d{1,2},) \d{4}$/.test(text) && Number.isFinite(Date.parse(text)))
+    return { value_type: "date", label: "Date" };
+  if (/^(?:[A-Za-z]{3}, )?\d{1,2} [A-Za-z]{3} \d{4} \d\d:\d\d/.test(text))
+    return { value_type: "timestamp", label: "Time" };
   if (/^\d{4}-\d\d-\d\d$/.test(text)) return { value_type: "date", label: "Date" };
   if (/^\d{4}-\d\d-\d\d[T ]\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:\d\d)?$/.test(text))
     return { value_type: "timestamp", label: "Time" };
@@ -143,6 +151,8 @@ const remedies = new Map([
 ]);
 export function advice(reason, code) {
   if (code === "boolean") code = "binary";
+  if (/^(unsafe redirect|too many redirects)/i.test(reason))
+    return "The site redirected the request. Check the final address before reconnecting.";
   if (remedies.has(code)) return remedies.get(code);
   if (/is null/i.test(reason))
     return "This reading is empty. Home Assistant will check again on the next update.";
@@ -198,6 +208,8 @@ export function timeLabel(iso, now = Date.now()) {
 }
 
 export function nextCheck(source, now = Date.now()) {
+  if (Date.parse(source.retry_at) > now)
+    return "Rate limited. Next check " + new Date(source.retry_at).toLocaleString();
   const due =
     Date.parse(source.last_checked || source.last_successful_update) + source.scan_interval * 60000;
   if (source.state !== "loaded" || !Number.isFinite(due)) return "";

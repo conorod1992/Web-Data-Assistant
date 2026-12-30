@@ -121,7 +121,14 @@ class WebDataSensor(WebDataEntity, RestoreSensor):
 
     async def _restore_native(self, state: State) -> Any:
         """Never pass a user-converted HA display reading back as a native value."""
-        native = replace(self._config, date_format="iso", time_format="auto")
+        native = replace(
+            self._config,
+            date_format="iso",
+            time_format="auto",
+            number_index=None,
+            pence=False,
+            decimals=None,
+        )
         stored = await self.async_get_last_sensor_data()
         if stored is not None:
             if stored.native_unit_of_measurement != self._config.unit:

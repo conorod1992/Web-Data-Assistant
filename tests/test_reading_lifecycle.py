@@ -270,7 +270,11 @@ async def test_stale_draft_cannot_overwrite_a_rename_or_race_an_options_change(h
         assert revision and "base_revision" not in await api("export_source", **params)
         hass.config_entries.async_update_entry(entry, title="New name in HA")
         command = "repair_entity" if repair else "update_source"
-        data = {"entity_key": "a", "path": "/c"} if repair else definition()
+        data = (
+            {"entity_key": "a", "path": "/c"}
+            if repair
+            else definition(entities=[dict(A, path="/c"), B])
+        )
         fetch.reset_mock()
         message = await api(
             command, **params, **data, base_revision=revision, failure="source_changed"
@@ -333,3 +337,84 @@ async def test_custom_settings_roundtrip_and_structured_errors(hass, api):
         fetch.return_value = response(a="sold out")
         test = await api("test_source", url=URL, source_type="json", entities=[row, date])
         assert test["error_codes"] == {"a": "binary", "b": "missing_reading"}
+
+
+async def test_rate_limit_blocks_manual_requests_then_recovers(hass, api, freezer):
+    with patch(FETCH, return_value=response(a=1, b=2)) as fetch:
+        entry = await setup(hass, scan_interval=1)
+        c = entry.runtime_data
+        fetch.side_effect = WebDataConnectionError("HTTP 429", status=429, retry_after=600)
+        await c.async_refresh()
+        assert c.retry_at == c.last_checked + timedelta(minutes=10)
+        before = fetch.call_count
+        card = await api("refresh_source", entry_id=entry.entry_id)
+        assert card["retry_at"] == c.retry_at.isoformat()
+        assert fetch.call_count == before
+        freezer.tick(30)
+        await c.async_refresh()
+        assert c.update_interval == timedelta(seconds=570)
+        freezer.tick(570)
+        fetch.side_effect = WebDataConnectionError("HTTP 429", status=429)
+        await c.async_refresh()
+        assert c.update_interval == timedelta(minutes=4)
+        freezer.tick(240)
+        fetch.side_effect = None
+        await c.async_refresh()
+        assert (
+            c.last_update_success
+            and c.retry_at is None
+            and c.update_interval == timedelta(minutes=1)
+        )
+
+
+@pytest.mark.parametrize("symbol,unit", [("$", "USD"), ("€", "EUR"), ("¥", "JPY"), ("", "kWh")])
+async def test_learn_after_creation_and_reload(hass, symbol, unit):
+    suffix = "" if symbol else " kWh"
+    with patch(FETCH, return_value=response(a=symbol + "950" + suffix)) as fetch:
+        entry = await setup(hass, entities=[dict(A, unit=unit)])
+        fetch.return_value = response(a=symbol + "999.95" + suffix)
+        await entry.runtime_data.async_refresh()
+        assert entry.data["entities"][0]["number_format"] == "decimal_dot"
+        fetch.return_value = response(a=symbol + "1,049" + suffix)
+        await hass.config_entries.async_reload(entry.entry_id)
+        assert state(hass, entry).state == "1049"
+
+
+async def test_add_and_repair_while_sibling_broken(hass, api):
+    with patch(FETCH, return_value=response(b=12, c="£1.50", d=11)):
+        old = dict(A, device_class="temperature")
+        entry = await setup(hass, entities=[old, B])
+        extra = dict(B, key="c", path="/c", name="Price", unit="GBP")
+        cfg = definition(entities=[old, B, extra])
+        await api("update_source", entry_id=entry.entry_id, **cfg)
+        assert state(hass, entry).state == "unavailable" and state(hass, entry, "c").state == "1.5"
+        assert entry.data["entities"][2]["number_format"] == "decimal_dot"
+        await api(
+            "update_source",
+            entry_id=entry.entry_id,
+            failure="validation_failed",
+            **dict(cfg, url=URL + "/other"),
+        )
+        await api("repair_entity", entry_id=entry.entry_id, entity_key="a", path="/d")
+        assert state(hass, entry).state == "11"
+
+
+async def test_conversion_options_in_live_preview_and_validation(hass, api):
+    result = await api(
+        "preview_value", entity=dict(A, decimals=2, number_index=1), value="Was 10, now 9.8765"
+    )
+    assert result["preview"] == "9.88"
+    for row in [dict(A, pence=True), dict(A, decimals=2, value_type="text")]:
+        await api("create_source", failure="settings", **definition(entities=[row]))
+
+
+async def test_settings_only_edit_with_broken_reading(hass, api):
+    with patch(FETCH, return_value=response(b=12)) as fetch:
+        entry = await setup(hass)
+        fetch.reset_mock()
+        await api(
+            "update_source", entry_id=entry.entry_id, **definition(scan_interval=12, headers={})
+        )
+        assert fetch.call_count == 1  # only the coordinator after reloading
+        assert state(hass, entry).state == "unavailable" and state(hass, entry, "b").state == "12"
+        assert entry.runtime_data.update_interval == timedelta(minutes=12)

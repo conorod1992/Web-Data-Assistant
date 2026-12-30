@@ -3,6 +3,7 @@ import { repeat } from "lit/directives/repeat.js";
 import "./selector.js";
 import { input, select, settings, status, error, check, listFields } from "./controls.js";
 import { dataType, operations, setOperation } from "./draft.js";
+import { suggestedFormat, needsFormat } from "./metadata.js";
 import { request } from "./request.js";
 
 export function choose(p, d, match, preserve = false) {
@@ -26,7 +27,7 @@ export function choose(p, d, match, preserve = false) {
   p.touch();
 }
 
-function add(p, d) {
+export function add(p, d) {
   const row = d.pendingPage;
   const repeated = d.pageRows.find(
     (item) =>
@@ -43,6 +44,7 @@ function add(p, d) {
     d.error = "That page value has already been added.";
   } else {
     row.key = d.newKey(row.name);
+    if (row.value_type === "number") row.number_format ||= suggestedFormat(row);
     d.pageRows.push(row);
     d.matches = [];
     d.selected = null;
@@ -236,7 +238,7 @@ export function pageView(p, d) {
         : nothing
     }
     ${error(d.error)}
-    ${!repair && d.selected ? html`<div><button class="primary" ?disabled=${!d.pendingPage.name.trim()} @click=${() => add(p, d)}>Add sensor</button></div>` : nothing}
+    ${!repair && d.selected ? html`<div><button class="primary" ?disabled=${!d.pendingPage.name.trim() || needsFormat(d.pendingPage)} @click=${() => add(p, d)}>Add sensor</button></div>` : nothing}
     ${
       d.pageRows.length
         ? html`<h3>Values from this page</h3>

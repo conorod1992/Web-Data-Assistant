@@ -8,6 +8,7 @@ from homeassistant.setup import async_setup_component
 
 from custom_components.web_data_assistant.client import (
     WebDataConnectionError,
+    WebDataRedirectError,
     WebDataResponseError,
 )
 from custom_components.web_data_assistant.config_flow import WebDataAssistantConfigFlow
@@ -73,12 +74,16 @@ async def test_full_document_retries_and_posts_headers(hass, submit):
             (401, "unauthorized"),
             (403, "forbidden"),
             (404, "not_found"),
+            (429, "rate_limited"),
             (500, "cannot_connect"),
         ]:
             fetch.side_effect = WebDataConnectionError("private", status=status)
             retry = await submit("connection", data, errors={"base": error})
             shown = {f["name"]: f["description"]["suggested_value"] for f in retry["data_schema"]}
             assert shown == {**data, "verify_ssl": True}
+
+        fetch.side_effect = WebDataRedirectError("blocked")
+        await submit("connection", data, errors={"base": "unsafe_redirect"})
         fetch.side_effect = WebDataResponseError("invalid JSON")
         await submit("connection", data, errors={"base": "cannot_connect"})
         fetch.side_effect = None

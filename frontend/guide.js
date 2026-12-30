@@ -211,7 +211,7 @@ function problem(g, message, row) {
     return error(message);
   return html`<div role="alert" class="notice error stack">
     <strong>${advice(message, code)}</strong>
-    ${code === "invalid_unit" || code === "settings" ? html`<p>${message}</p>` : nothing}
+    ${code === "invalid_unit" || code === "settings" || code === "validation_failed" ? html`<p>${message}</p>` : nothing}
     <details>
       <summary>Technical details</summary>
       <p>${message}</p>

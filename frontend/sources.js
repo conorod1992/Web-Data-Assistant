@@ -59,7 +59,7 @@ function reading(p, sensor) {
   >
     <span>${sensor.name} ↗</span><strong>${formatted}</strong>
     ${kept ? html`<small title=${kept}>Last good reading · ${timeLabel(kept)}</small>` : nothing}
-    ${value?.state === "unknown" ? html`<small>Waiting for a reading</small>` : nothing}
+    ${value?.state === "unknown" ? html`<small>The service sent no value</small>` : nothing}
   </button>`;
 }
 
@@ -168,7 +168,10 @@ function sourceCard(p, s) {
         : nothing
     }
     <div class="actions">
-      <button ?disabled=${busy || s.state !== "loaded"} @click=${() => p.refresh(s)}>
+      <button
+        ?disabled=${busy || s.state !== "loaded" || Date.parse(s.retry_at) > Date.now()}
+        @click=${() => p.refresh(s)}
+      >
         ${refresh ? "Refreshing…" : s.source_available ? "Refresh now" : "Try now"}
       </button>
       <button ?disabled=${busy} @click=${() => p.open(s, "edit")}>Edit</button>

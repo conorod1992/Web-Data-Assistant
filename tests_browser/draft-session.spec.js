@@ -292,3 +292,38 @@ for (const success of [true, false]) {
     },
   );
 }
+
+for (const discard of [true, false]) {
+  test(
+    "an earlier HA listener removes the panel before popstate · discard " + discard,
+    async ({ page }) => {
+      await origin(page);
+      const root = await setup(page);
+      await root.evaluate((el) => {
+        window.removeEventListener("popstate", el.warnBeforeBack, true);
+        window.addEventListener(
+          "popstate",
+          () => {
+            const el = document.querySelector("web-data-assistant-panel");
+            el.remove();
+            queueMicrotask(() => document.body.append(el));
+          },
+          { once: true, capture: true },
+        );
+        window.addEventListener("popstate", el.warnBeforeBack, true);
+      });
+      await signIn(root);
+      await begin(root, false);
+      await field(root, "Data link").fill("https://example.test/unsaved");
+      const dialog = page.waitForEvent("dialog");
+      await page.evaluate(() => history.back());
+      if (discard) {
+        await (await dialog).accept();
+        await expect(button(root, "Add a web sensor")).toBeVisible();
+      } else {
+        await (await dialog).dismiss();
+        await expect(field(root, "Data link")).toHaveValue("https://example.test/unsaved");
+      }
+    },
+  );
+}

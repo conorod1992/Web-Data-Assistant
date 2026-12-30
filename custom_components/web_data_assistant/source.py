@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from dataclasses import replace
 from typing import Any
 
 import voluptuous as vol
@@ -134,6 +135,11 @@ ENTITY_SCHEMA = vol.Schema(
                 VALUE_TIMESTAMP,
             ]
         ),
+        vol.Optional("number_index"): vol.All(int, vol.Range(min=0, max=99)),
+        vol.Optional("pence"): bool,
+        vol.Optional("decimals"): vol.All(int, vol.Range(min=0, max=12)),
+        vol.Optional("word_match"): vol.In(("exact", "prefix", "contains")),
+        vol.Optional("repeated_hour"): vol.In(("first", "second", "reject")),
         vol.Optional("number_format"): vol.In(NUMBER_FORMATS),
         vol.Optional("on_words"): _WORDS,
         vol.Optional("off_words"): _WORDS,
@@ -211,7 +217,7 @@ def fetch_kwargs(msg: dict[str, Any]) -> dict[str, Any]:
     return {
         "body_format": msg.get("body_format", "auto"),
         "method": msg.get(CONF_METHOD, METHOD_GET),
-        "headers": msg.get(CONF_HEADERS),
+        "headers": msg.get(CONF_HEADERS) or None,
         "payload": msg.get(CONF_PAYLOAD),
         "verify_ssl": msg.get(CONF_VERIFY_SSL, DEFAULT_VERIFY_SSL),
     }
@@ -258,9 +264,22 @@ def _validate_entity_definitions(
             _validate_settings(source_type, config)
         except ValueError as err:
             code = getattr(err, "code", "settings")
-            # Only grandfather an unchanged pre-validation reading. Do not loosen
-            # validation for new definitions, copies or user-edited metadata.
-            if code == "invalid_unit" and not config.unit and stored.get(config.key) == config:
+            # An old unitless reading can be re-pointed. Keep validation strict
+            # for new readings and for changes to its type, unit or metadata.
+            old = stored.get(config.key)
+            if (
+                code == "invalid_unit"
+                and not config.unit
+                and old
+                and replace(
+                    old,
+                    path=config.path,
+                    selector=config.selector,
+                    index=config.index,
+                    expected_match_count=config.expected_match_count,
+                )
+                == config
+            ):
                 continue
             raise ReadingSettingsError(code, f"{config.name}: {err}") from err
 
@@ -269,13 +288,21 @@ def _validate_settings(source_type: str, config: WebDataEntityConfig) -> None:
     """Apply structural checks even when the user explicitly saves offline."""
     if config.index < 0:
         raise ValueError("Choose a non-negative match index.")
-    if config.on_words or config.off_words:
+    if config.pence and config.unit not in ("GBP", "GBP/kWh"):
+        raise ValueError("Choose GBP or GBP/kWh to convert pence.")
+    if (
+        config.number_index is not None or config.decimals is not None
+    ) and config.value_type != VALUE_NUMBER:
+        raise ValueError("Choose Number for extraction or rounding.")
+    if config.on_words or config.off_words or config.word_match != "exact":
         if config.value_type not in (VALUE_BOOLEAN, VALUE_BINARY):
             raise ValueError("Custom words require an on/off reading.")
         switch_words(config)
     if config.date_format != "iso" and config.value_type != VALUE_DATE:
         raise ValueError("Choose Date before choosing the date order.")
-    if config.time_format != "auto" and config.value_type != VALUE_TIMESTAMP:
+    if (
+        config.time_format != "auto" or config.repeated_hour != "first"
+    ) and config.value_type != VALUE_TIMESTAMP:
         raise ValueError("Choose Date and time before choosing the timestamp format.")
     for path in (
         config.path,

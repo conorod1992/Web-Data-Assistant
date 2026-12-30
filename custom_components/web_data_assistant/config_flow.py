@@ -20,7 +20,12 @@ from homeassistant.helpers.selector import (
 )
 from homeassistant.util import slugify
 
-from .client import WebDataClient, WebDataConnectionError, WebDataError
+from .client import (
+    WebDataClient,
+    WebDataConnectionError,
+    WebDataError,
+    WebDataRedirectError,
+)
 from .const import (
     CONF_ENTITIES,
     CONF_FAILURE_MODE,
@@ -156,11 +161,14 @@ class WebDataAssistantConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                         verify_ssl=self._source.get(CONF_VERIFY_SSL, DEFAULT_VERIFY_SSL),
                         parse_json=self._source[CONF_SOURCE_TYPE] == SOURCE_JSON,
                     )
+                except WebDataRedirectError:
+                    errors["base"] = "unsafe_redirect"
                 except WebDataConnectionError as err:
                     errors["base"] = {
                         401: "unauthorized",
                         403: "forbidden",
                         404: "not_found",
+                        429: "rate_limited",
                     }.get(err.status, "cannot_connect")
                 except WebDataError:
                     errors["base"] = "cannot_connect"
@@ -378,6 +386,8 @@ class WebDataAssistantConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 errors["sensor_name"] = "required"
             elif unit and not self._valid_reading(match.text, unit, fmt):
                 errors[CONF_UNIT] = "invalid_number"
+            elif unit and fmt == "auto":
+                errors["number_format"] = "choose_format"
             elif any(
                 entity.get("selector") == match.selector
                 and int(entity.get("index", 0)) == match.index
@@ -407,21 +417,24 @@ class WebDataAssistantConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         default_name = self._source[CONF_SOURCE_NAME] if not entities else ""
         return self.async_show_form(
             step_id="scrape_value",
-            data_schema=vol.Schema(
-                {
-                    vol.Required("sensor_name", default=default_name): vol.All(
-                        str,
-                        vol.Strip,
-                        vol.Length(min=1, max=100),
-                    ),
-                    vol.Optional(CONF_UNIT): str,
-                    vol.Optional("number_format", default=fmt): SelectSelector(
-                        SelectSelectorConfig(
-                            options=list(NUMBER_FORMATS), translation_key="number_format"
-                        )
-                    ),
-                    vol.Required("add_another", default=False): bool,
-                }
+            data_schema=self.add_suggested_values_to_schema(
+                vol.Schema(
+                    {
+                        vol.Required("sensor_name", default=default_name): vol.All(
+                            str,
+                            vol.Strip,
+                            vol.Length(min=1, max=100),
+                        ),
+                        vol.Optional(CONF_UNIT): str,
+                        vol.Optional("number_format", default=fmt): SelectSelector(
+                            SelectSelectorConfig(
+                                options=list(NUMBER_FORMATS), translation_key="number_format"
+                            )
+                        ),
+                        vol.Required("add_another", default=False): bool,
+                    }
+                ),
+                user_input or {},
             ),
             errors=errors,
             description_placeholders={

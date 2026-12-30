@@ -2,7 +2,15 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { advice, infer } from "../frontend/guidance.js";
 import { Draft, asEntity } from "../frontend/draft.js";
-import { suggest, resolved, classes, normalizeUnit, suggestedFormat } from "../frontend/metadata.js";
+import {
+  suggest,
+  resolved,
+  classes,
+  normalizeUnit,
+  suggestedFormat,
+  numberExample,
+  numbersIn,
+} from "../frontend/metadata.js";
 import units from "../frontend/units.json" with { type: "json" };
 
 test("currency per unit outranks consumption words, with explicit choices preserved", () => {
@@ -173,4 +181,48 @@ test("existing metadata stays opted out when editing a price and switching types
     asEntity({ ...plain, value_type: "timestamp", time_format: "auto" }).time_format,
     undefined,
   );
+});
+
+test("common units, price qualifiers and stored conversion choices", () => {
+  assert.equal(infer({ preview: "Dec 29, 2026" }).value_type, "date");
+  assert.equal(infer({ preview: "Tue, 29 Dec 2026 14:30:00 GMT" }).value_type, "timestamp");
+  assert.equal(numberExample({ number_format: "space_comma" }), "12 345,67");
+  assert.deepEqual(numbersIn("Now 1 234,56, previously 2 345,67"), ["1 234,56", "2 345,67"]);
+  assert.match(advice("Unsafe redirect blocked"), /final address/);
+  for (const [preview, unit] of [
+    ["US$12.99", "USD"],
+    ["12 m3", "m³"],
+    ["14.6 ºC", "°C"],
+    ["12,99 zł", "zł"],
+    ["129 kr", "kr"],
+    ["28.5p", "p"],
+    ["25.3 p/kWh", "p/kWh"],
+    ["From £12.99", "GBP"],
+    ["£12.99 inc VAT", "GBP"],
+  ]) {
+    const row = infer({ preview });
+    assert.equal(row.value_type, "number", preview);
+    assert.equal(row.unit, unit);
+    if (preview.includes("£")) assert.equal(row.number_index, 0);
+  }
+  const draft = new Draft("edit", {
+    entry_id: "old",
+    source_type: "json",
+    entities: [
+      {
+        key: "x",
+        name: "x",
+        path: "/x",
+        value_type: "number",
+        unit: "GBP",
+        decimals: 0,
+        number_index: 0,
+        pence: true,
+      },
+    ],
+  });
+  const entity = draft.entities()[0];
+  assert.equal(entity.decimals, 0);
+  assert.equal(entity.number_index, 0);
+  assert.equal(entity.pence, true);
 });

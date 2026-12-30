@@ -12,7 +12,7 @@ from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
-from .client import WebDataClient, WebDataError, dated_url
+from .client import WebDataClient, WebDataConnectionError, WebDataError, dated_url
 from .const import (
     CONF_ENTITIES,
     CONF_FAILURE_MODE,
@@ -62,13 +62,16 @@ class WebDataCoordinator(DataUpdateCoordinator[ExtractionResult]):
                 entry.data.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL_MINUTES),
             )
         )
+        self.retry_at: datetime | None = None
+        self._limited = 0
+        self._interval = timedelta(minutes=max(1, interval_minutes))
         super().__init__(
             hass,
             _LOGGER,
             config_entry=entry,
             name=f"{entry.title} source",
             always_update=False,
-            update_interval=timedelta(minutes=max(1, interval_minutes)),
+            update_interval=self._interval,
         )
 
     @property
@@ -125,7 +128,14 @@ class WebDataCoordinator(DataUpdateCoordinator[ExtractionResult]):
 
     async def _async_update_data(self) -> ExtractionResult:
         """Fetch and extract all configured values."""
-        self.last_checked = dt_util.utcnow()
+        now = dt_util.utcnow()
+        if self.retry_at and now < self.retry_at:
+            self.update_interval = self.retry_at - now
+            raise UpdateFailed(self.last_source_error)
+        self.retry_at = None
+        self.update_interval = self._interval
+        self.last_checked = now
+        original = self.entry.data
         source_type = self.entry.data[CONF_SOURCE_TYPE]
         method = self.entry.data.get(CONF_METHOD, METHOD_GET)
         url = dated_url(self.entry.data[CONF_URL])
@@ -145,6 +155,15 @@ class WebDataCoordinator(DataUpdateCoordinator[ExtractionResult]):
                 last_modified=self._last_modified if conditional_get else None,
             )
         except WebDataError as err:
+            if isinstance(err, WebDataConnectionError) and err.status == 429:
+                self._limited += 1
+                delay = min(self._interval * 2 ** min(self._limited, 10), timedelta(hours=24))
+                self.update_interval = max(
+                    self._interval, delay, timedelta(seconds=err.retry_after or 0)
+                )
+                self.retry_at = dt_util.utcnow() + self.update_interval
+            else:
+                self._limited = 0
             self._failures += 1
             self._set_issue("source_down", self._failures >= 3)
             # HA suppresses listener updates on consecutive failures. Publish
@@ -155,6 +174,7 @@ class WebDataCoordinator(DataUpdateCoordinator[ExtractionResult]):
                 self.async_update_listeners()
             raise UpdateFailed(str(err)) from err
 
+        self._limited = 0
         self._last_url = url
         self._failures = 0
         self._set_issue("source_down", False)
@@ -183,6 +203,21 @@ class WebDataCoordinator(DataUpdateCoordinator[ExtractionResult]):
             entity_configs,
             dt_util.DEFAULT_TIME_ZONE,
         )
+        # Persist only newly learned punctuation. Never rewrite a concurrent edit.
+        if (
+            result.number_formats
+            and self.entry.data is original
+            and self.hass.config_entries.async_get_entry(self.entry.entry_id) is self.entry
+        ):
+            rows = [
+                {**row, "number_format": result.number_formats[row["key"]]}
+                if row["key"] in result.number_formats
+                else row
+                for row in original[CONF_ENTITIES]
+            ]
+            self.hass.config_entries.async_update_entry(
+                self.entry, data={**original, CONF_ENTITIES: rows}
+            )
         return self._checked(result)
 
     def value_for(self, key: str) -> Any | None:

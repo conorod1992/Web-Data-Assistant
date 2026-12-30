@@ -236,3 +236,11 @@ async def test_long_text_unavailable_policy_still_bounds_native_values(hass):
     assert not sensor.available
     assert sensor.native_value == "a" * 255
     assert sensor.extra_state_attributes["full_value"] == "a" * 300
+
+
+async def test_offline_restart_does_not_convert_the_price_twice(hass, freezer):
+    freezer.move_to(START)
+    entry = add_entry(hass, unit="GBP/kWh", pence=True, number_index=1, decimals=3)
+    extra = WebRestoreData(0.253, "GBP/kWh", START.isoformat(), "number").as_dict()
+    state = await offline(hass, entry, "0.253", {"unit_of_measurement": "GBP/kWh"}, extra)
+    assert state.state == "0.253"

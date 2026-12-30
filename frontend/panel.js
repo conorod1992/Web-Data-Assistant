@@ -1,12 +1,13 @@
 import { LitElement, html, nothing } from "lit";
 import { keyed } from "lit/directives/keyed.js";
 import { styles } from "./styles.js";
+import { needsFormat } from "./metadata.js";
 import { Draft } from "./draft.js";
 import { request } from "./request.js";
 import { behaviour, check, error, requestView, status } from "./controls.js";
 import { sources } from "./sources.js";
 import { jsonView } from "./json.js";
-import { pageView } from "./page.js";
+import { add, pageView } from "./page.js";
 import { preview } from "./preview.js";
 import { Setup } from "./setup.js";
 import { guide } from "./guide.js";
@@ -143,6 +144,17 @@ class WebDataAssistantPanel extends LitElement {
     this.generation++;
     this.listRequest++;
     this.busy = null;
+    // A cached HA panel can replace us synchronously in an earlier popstate
+    // listener. The new path is already visible even though ours never ran.
+    if (this.dirty && location.pathname !== this.route.path && !document.hidden) {
+      if (this.canLeave()) this.draft = null;
+      else {
+        this.returning = true;
+        const { state, href } = this.route;
+        history.pushState(state, "", href);
+        queueMicrotask(() => window.dispatchEvent(new CustomEvent("location-changed")));
+      }
+    }
     if (this.dirty && this.hass?.user?.id && this.hass.connection) {
       const { guide, ...data } = this.draft;
       const { p, d, ...steps } = guide || {};
@@ -453,6 +465,14 @@ class WebDataAssistantPanel extends LitElement {
 
   async save(d) {
     if (this.draft !== d || d.saving || d.testing) return;
+    if (!d.guide && d.mode !== "repair" && d.form.source_type === "scrape" && d.pendingPage) {
+      add(this, d);
+      const problem = d.error || d.validationError();
+      if (problem) {
+        d.saveError = problem;
+        return;
+      }
+    }
     d.saving = true;
     d.saveError = "";
     this.requestUpdate();
@@ -495,12 +515,18 @@ class WebDataAssistantPanel extends LitElement {
   editor(d) {
     const repair = d.mode === "repair",
       json = d.form.source_type === "json";
-    const invalid = d.validationError();
+    const pending = !repair && !json && d.pendingPage;
+    const invalid =
+      pending && !pending.name.trim()
+        ? "Name the selected reading or discard it before saving."
+        : pending && needsFormat(pending)
+          ? "Choose how the website displays larger numbers before saving."
+          : d.validationError();
     const canSave = repair
       ? json
         ? d.replacement !== undefined
         : !!d.selected
-      : d.entities().length && !invalid && d.form.url.trim() && d.form.source_name.trim();
+      : (pending || d.entities().length) && !invalid && d.form.url.trim() && d.form.source_name.trim();
     return html`<fieldset ?disabled=${d.saving}>
       ${requestView(this, d)}
       ${json ? html`${error(d.error)}${status(d.status)}${jsonView(this, d)}` : pageView(this, d)}
@@ -518,12 +544,27 @@ class WebDataAssistantPanel extends LitElement {
             : nothing
         }
         ${d.sample ? status(Object.keys(d.sample.errors).length ? "Check the highlighted readings above." : "Readings verified. See the samples above.") : nothing}
+        ${
+          pending
+            ? html`<div class="notice">
+                The selected reading will be added when you save.
+                <button
+                  @click=${() => {
+                    d.selected = d.pendingPage = d.picker = null;
+                    this.touch();
+                  }}
+                >
+                  Discard selected reading
+                </button>
+              </div>`
+            : nothing
+        }
         ${error(d.saveError || invalid)}
         <div class="savebar">
           <button @click=${() => this.leave()}>
             ${d.mode === "edit" ? "Cancel edit" : repair ? "Cancel repair" : "Cancel"}
           </button>
-          ${repair ? nothing : html`<button ?disabled=${!canSave || d.testing || d.loading} @click=${() => this.test(d)}>${d.testing ? "Testing…" : "Test readings"}</button>`}
+          ${repair ? nothing : html`<button ?disabled=${!!pending || !canSave || d.testing || d.loading} @click=${() => this.test(d)}>${d.testing ? "Testing…" : "Test readings"}</button>`}
           <button
             class="primary"
             ?disabled=${!canSave || d.saving || d.testing || d.loading}

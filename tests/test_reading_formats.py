@@ -21,6 +21,14 @@ from custom_components.web_data_assistant.values import (
     ("text", "unit", "expected"),
     [
         ("14.6°", "°C", 14.6),
+        ("14.6 ºC", "°C", 14.6),
+        ("12 m3", "m³", 12),
+        ("12 m2", "m²", 12),
+        ("129 kr", "SEK", 129),
+        ("12,99 zł", "PLN", 12.99),
+        ("US$12.99", "USD", 12.99),
+        ("28.5p", "p", 28.5),
+        ("25.3 p/kWh", "p/kWh", 25.3),
         ("-6.1 °", "°F", -6.1),
         ("GBP 12.99", "GBP", 12.99),
         ("GBP 12.99", "£", 12.99),
@@ -64,6 +72,35 @@ def test_international_readings(text, unit, expected):
 def test_never_guess_a_different_currency_quantity_or_ambiguous_value(text, unit):
     with pytest.raises(ValueError):
         parse_number(text, unit)
+
+
+@pytest.mark.parametrize("gap", [" ", "\n", "\t", "&nbsp;", "<br>"])
+def test_preserve_split_prices_in_search_and_polling(gap):
+    page = f"<div><span>£12</span>{gap}<b>.99</b></div>"
+    (match,) = find_html_text_matches(page, "£12.99")
+    assert match.text == "£12.99"
+    assert extract_html_entities(
+        page, [Entity("p", "Price", selector=match.selector, unit="GBP")]
+    ).values == {"p": 12.99}
+
+
+def test_page_boundaries_and_hidden_content():
+    page = '<div><header>Today</header><main>14</main><b hidden>secret</b><i style="display: none">old</i><em style="visibility:hidden">extra</em></div>'
+    assert not find_html_text_matches(page, "secret")
+    assert find_html_text_matches(page, "Today 14")[0].text == "Today 14"
+    assert extract_html_entities(page, [Entity("x", "Now", selector="div")]).values == {
+        "x": "Today 14"
+    }
+
+
+def test_repeated_hour_and_rounding():
+    zone = ZoneInfo("Europe/Dublin")
+    for mode, hour in [("first", 0), ("second", 1)]:
+        row = Entity("a", "Time", value_type="timestamp", repeated_hour=mode)
+        assert Entity.from_dict(row.as_dict()) == row
+        assert convert_value("2026-10-25 01:30", row, zone).astimezone(UTC).hour == hour
+    avg = Entity("avg", "Average", path="/a", value_type="number", operation="average", decimals=2)
+    assert extract_json_entities({"a": [10, 14, 19]}, [avg]).values == {"avg": 14.33}
 
 
 def test_preserve_text_and_reject_a_list_as_one_number():
@@ -134,6 +171,26 @@ def test_unit_spacing_is_relaxed_only_during_lookup(page, query):
 @pytest.mark.parametrize(
     ("kind", "raw", "opts", "expected"),
     [
+        ("binary", "Closed · Opens 9am", {"word_match": "prefix"}, False),
+        (
+            "binary",
+            "Now available here",
+            {"word_match": "contains", "on_words": ["available"]},
+            True,
+        ),
+        ("date", "29 December 2026", {}, date(2026, 12, 29)),
+        ("date", "Dec 29, 2026", {}, date(2026, 12, 29)),
+        (
+            "timestamp",
+            "Tue, 29 Dec 2026 14:30:00 GMT",
+            {},
+            datetime(2026, 12, 29, 14, 30, tzinfo=UTC),
+        ),
+        ("number", "Only 1 234,56 remaining", {"number_index": 0}, 1234.56),
+        ("number", "Was £14.99 now £12.99", {"number_index": 1, "unit": "GBP"}, 12.99),
+        ("number", "1,234 reviews", {"number_format": "decimal_dot", "number_index": 0}, 1234),
+        ("number", "25.3 p/kWh", {"pence": True, "unit": "GBP/kWh"}, 0.253),
+        ("number", "28.5p", {"pence": True, "unit": "GBP", "decimals": 3}, 0.285),
         ("binary", "  Open NOW ", {"on_words": ["Open now"]}, True),
         ("boolean", "SOLD OUT", {"off_words": ["Sold out"]}, "false"),
         ("binary", "open", {"on_words": ["Open now"]}, True),
@@ -160,11 +217,16 @@ def test_new_types_across_sources_and_saved_definitions(kind, raw, opts, expecte
 @pytest.mark.parametrize(
     ("kind", "raw", "opts"),
     [
+        ("binary", "closed or open", {"word_match": "contains"}),
+        ("binary", "alone", {"word_match": "contains"}),
+        ("number", "Only 2", {"number_index": 1}),
+        ("number", {"key": 3}, {"number_index": 0}),
+        ("number", "£2", {"pence": True, "unit": "GBP"}),
         ("binary", "Reopened now", {"on_words": ["Open now"]}),
         ("binary", "Closed", {"on_words": ["closed"]}),
         ("binary", "yes", {"on_words": ["Free"], "off_words": [" FREE "]}),
         ("timestamp", "2026-03-29 01:30", {}),  # skipped
-        ("timestamp", "2026-10-25 01:30", {}),  # repeated
+        ("timestamp", "2026-10-25 01:30", {"repeated_hour": "reject"}),  # repeated
         ("timestamp", "170", {}),
         ("timestamp", "infinity", {"time_format": "unix"}),
         ("timestamp", "999999999999999", {"time_format": "unix"}),

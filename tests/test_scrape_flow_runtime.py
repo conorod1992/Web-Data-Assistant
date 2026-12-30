@@ -49,10 +49,10 @@ async def test_guided_scrape_flow_finds_visible_text_and_persists_selector(
         status=200,
         content_type="text/html",
         text=(
-            '<html><body><main><h1>Status</h1>'
+            "<html><body><main><h1>Status</h1>"
             '<span class="service-status">Online</span>'
             '<span class="availability">99%</span>'
-            '</main></body></html>'
+            "</main></body></html>"
         ),
         json_data=None,
     )
@@ -105,6 +105,16 @@ async def test_guided_scrape_flow_finds_visible_text_and_persists_selector(
         },
     )
     assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"number_format": "choose_format"}
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {
+            "sensor_name": "Availability",
+            "unit": "%",
+            "number_format": "decimal_dot",
+            "add_another": False,
+        },
+    )
     assert result["step_id"] == "behaviour"
 
     result = await hass.config_entries.flow.async_configure(

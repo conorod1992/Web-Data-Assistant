@@ -7,6 +7,7 @@ import re
 import unicodedata
 from datetime import UTC, date, datetime, tzinfo
 from decimal import Decimal, InvalidOperation
+from email.utils import parsedate_to_datetime
 from typing import Any
 
 from .const import (
@@ -99,8 +100,10 @@ def attribute_names(config: WebDataEntityConfig) -> dict[str, str]:
 def is_price_unit(unit: str) -> bool:
     """A price is a measurement, not cumulative consumption or a balance."""
     currency = unit.partition("/")[0]
-    return currency in _CURRENCY_SYMBOLS or (
-        len(currency) == 1 and unicodedata.category(currency) == "Sc"
+    return (
+        currency in {"kr", "zł", "p"}
+        or currency in _CURRENCY_SYMBOLS
+        or (len(currency) == 1 and unicodedata.category(currency) == "Sc")
     )
 
 
@@ -136,6 +139,15 @@ def _normalise_number(text: str, unit: str | None, fmt: str) -> str:
         raise ValueError(_INVALID_NUMBER)
     text = " ".join(text.split()).replace("−", "-").replace("µ", "μ")
     unit = (unit or "").replace("µ", "μ")
+    text = text.replace("º", "°")
+    if text.startswith("US$"):
+        text = "USD" + text[3:]
+    if unit == "m³" and text.endswith("m3"):
+        text = text[:-2] + "m³"
+    if unit == "m²" and text.endswith("m2"):
+        text = text[:-2] + "m²"
+    if unit in ("PLN", "NOK", "SEK", "DKK") and text.endswith(_CURRENCY_SYMBOLS[unit]):
+        text = text.removesuffix(_CURRENCY_SYMBOLS[unit]).rstrip()
     currency, slash, denominator = unit.partition("/")
     if fmt == "auto":
         fmt = number_format(text, unit)
@@ -215,8 +227,36 @@ def parse_number(value: Any, unit: str | None = None, fmt: str = "auto") -> int 
     return result
 
 
+_TOKEN = re.compile(
+    r"[-+−]?(?:(?:US\$|[£$€¥₹]|(?<![A-Za-z])(?:GBP|USD|EUR|INR|JPY))\s*[-+−]?)?(?:\d{1,3}(?:[ \u00a0\u202f]\d{3})+(?:[.,]\d+)?|\d+(?:[.,]\d+)*|[.,]\d+)(?:[eE][+-]?\d+)?(?:p(?=/|\b))?"
+)
+
+
+def numeric_sample(value: Any, config: WebDataEntityConfig) -> Any:
+    """Select a specific occurrence only when the user explicitly chose one."""
+    if config.number_index is not None:
+        if not isinstance(value, str):
+            raise ValueError("Choose a text reading to extract a number.")
+        tokens = _TOKEN.findall(value[:4096])
+        if config.number_index >= len(tokens):
+            raise ValueError("The selected number is missing from this text.")
+        value = tokens[config.number_index]
+    return value
+
+
+def read_number(value: Any, config: WebDataEntityConfig, fmt: str) -> int | float:
+    """Read one operand before aggregation or optional final rounding."""
+    unit = config.unit
+    if config.pence:
+        if not isinstance(value, str) or not re.search(r"\d\s*p(?:/kWh)?$", value.strip()):
+            raise ValueError("Expected a price in pence.")
+        unit = "p/kWh" if unit == "GBP/kWh" else "p"
+    number = parse_number(value, unit, fmt)
+    return float(Decimal(str(number)) / 100) if config.pence else number
+
+
 def switch_words(config: WebDataEntityConfig) -> tuple[set[str], set[str]]:
-    """Match whole labels only. Never turn unrecognised text into 'off'."""
+    """Combine the built-in words with custom labels and reject collisions."""
     on = _ON.union(word.strip().casefold() for word in config.on_words)
     off = _OFF.union(word.strip().casefold() for word in config.off_words)
     if on & off or "" in on or "" in off:
@@ -226,6 +266,13 @@ def switch_words(config: WebDataEntityConfig) -> tuple[set[str], set[str]]:
 
 def _date(text: str, fmt: str) -> date:
     if fmt == "iso":
+        if re.fullmatch(r"\d{1,2} [A-Za-z]+ \d{4}|[A-Za-z]+ \d{1,2}, \d{4}", text):
+            parts = text.replace(",", "").split()
+            if parts[0].isalpha():
+                parts[0], parts[1] = parts[1], parts[0]
+            months = "january february march april may june july august september october november december".split()
+            month = next((i for i, m in enumerate(months, 1) if parts[1].lower() in (m, m[:3])), 0)
+            return date(int(parts[2]), month, int(parts[0]))
         return date.fromisoformat(text)
     match = re.fullmatch(r"(\d{1,2})([/.-])(\d{1,2})\2(\d{4})", text)
     if not match:
@@ -235,20 +282,25 @@ def _date(text: str, fmt: str) -> date:
     return date(int(year), int(month), int(day))
 
 
-def _timestamp(text: str, fmt: str, zone: tzinfo | None) -> datetime:
+def _timestamp(text: str, fmt: str, zone: tzinfo | None, repeated: str) -> datetime:
     if fmt != "auto" or re.fullmatch(r"-?(?:\d{10}|\d{13})(?:\.\d+)?", text):
         if not re.fullmatch(r"-?\d{1,15}(?:\.\d+)?", text):
             raise ValueError
         millis = fmt == "unix_ms" or (fmt == "auto" and len(text.lstrip("-").split(".")[0]) == 13)
         return datetime.fromtimestamp(float(text) / (1000 if millis else 1), UTC)
-    timestamp = datetime.fromisoformat(text)
+    if re.match(r"^(?:[A-Za-z]{3}, )?\d{1,2} [A-Za-z]{3} \d{4} ", text):
+        timestamp = parsedate_to_datetime(text)
+    else:
+        timestamp = datetime.fromisoformat(text)
     if timestamp.tzinfo is not None:
         return timestamp
     if zone is None or not re.search(r"[Tt ]\d{2}", text):
         raise ValueError
     # A clock change can skip a local time or map it to two different instants.
-    local = timestamp.replace(tzinfo=zone)
-    if local.utcoffset() != local.replace(fold=1).utcoffset():
+    local = timestamp.replace(tzinfo=zone, fold=int(repeated == "second"))
+    if local.astimezone(UTC).astimezone(zone).replace(tzinfo=None) != timestamp or (
+        repeated == "reject" and local.utcoffset() != local.replace(fold=1).utcoffset()
+    ):
         raise ValueError
     return local
 
@@ -260,10 +312,24 @@ def convert_value(value: Any, config: WebDataEntityConfig, zone: tzinfo | None =
         return value
     if kind == VALUE_NUMBER or config.unit or config.state_class:
         # Legacy page selections and numeric strings were saved as text with a unit.
-        return parse_number(value, config.unit, config.number_format)
+        return read_number(numeric_sample(value, config), config, config.number_format)
     if kind in (VALUE_BOOLEAN, VALUE_BINARY):
         text = str(value).strip().casefold()
         on, off = switch_words(config)
+        if config.word_match != "exact":
+
+            def matches(words):
+                return any(
+                    text.startswith(word)
+                    if config.word_match == "prefix"
+                    else re.search(r"(?<!\w)" + re.escape(word) + r"(?!\w)", text)
+                    for word in words
+                )
+
+            yes, no = matches(on), matches(off)
+            if yes == no:
+                raise ValueError("The on/off words need to match exactly one state.")
+            text = "on" if yes else "off"
         if text in on:
             active = True
         elif text in off:
@@ -280,8 +346,8 @@ def convert_value(value: Any, config: WebDataEntityConfig, zone: tzinfo | None =
             ) from err
     if kind == VALUE_TIMESTAMP:
         try:
-            return _timestamp(str(value).strip(), config.time_format, zone)
-        except (ValueError, OverflowError, OSError) as err:
+            return _timestamp(str(value).strip(), config.time_format, zone, config.repeated_hour)
+        except (ValueError, OverflowError, OSError, TypeError) as err:
             raise ValueError(
                 "Check the timestamp format. For clock changes, include a time zone offset."
             ) from err

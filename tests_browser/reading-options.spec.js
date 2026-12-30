@@ -140,7 +140,7 @@ test("explicit null is not posted as text or presented as a failed connection", 
     (p) => (p.hass = { ...p.hass, states: { "sensor.gust": { state: "unknown", attributes: {} } } }),
   );
   await expect(panel.locator(".health")).toHaveText("Working");
-  await expect(panel.locator(".reading")).toContainText("Waiting for a reading");
+  await expect(panel.locator(".reading")).toContainText("The service sent no value");
 });
 
 test("the literal word Unknown is a text reading", async ({ page }) => {
@@ -255,4 +255,115 @@ test("the dashboard identifies retained readings and marks only those readings a
   const first = root.locator(".source-card").first();
   await expect(first).toContainText("Each reading expires 10 min after its last good update");
   await expect(first).not.toContainText("remain valid until");
+});
+
+for (const value of ["$999", "€999", "¥999", "950 kWh"]) {
+  test("confirm separators for " + value + " before saving", async ({ page }) => {
+    const p = await website(page, value);
+    await expect(button(p, "Check readings")).toBeDisabled();
+    await field(p, "How does the website display larger numbers?").selectOption("decimal_dot");
+    await button(p, "Check readings").click();
+    await button(p, "Create sensor").click();
+    expect((await calls(page, "create_source"))[0].entities[0].number_format).toBe("decimal_dot");
+  });
+}
+
+test("extract a selected price in text and round it", async ({ page }) => {
+  const p = await website(page, "Was £15.50 now £12.99");
+  await options(p);
+  await field(p, "Value type").selectOption("number");
+  await field(p, "Unit (optional)").fill("GBP");
+  const mode = field(p, "Read number from");
+  await mode.selectOption("0");
+  await mode.selectOption("whole");
+  await mode.selectOption("1");
+  await field(p, "Decimal places").selectOption("1");
+  await button(p, "Check readings").click();
+  await button(p, "Create sensor").click();
+  expect((await calls(page, "create_source"))[0].entities[0]).toMatchObject({
+    number_index: 1,
+    decimals: 1,
+    unit: "GBP",
+  });
+});
+
+test("convert pence or keep the source scale", async ({ page }) => {
+  const p = await website(page, "25.3 p/kWh");
+  await options(p);
+  const check = field(p, "Convert pence to pounds");
+  await check.check();
+  await expect(field(p, "Unit (optional)")).toHaveValue("GBP/kWh");
+  await check.uncheck();
+  await field(p, "Unit (optional)").fill("p");
+  await check.check();
+  await expect(field(p, "Unit (optional)")).toHaveValue("GBP");
+  await field(p, "Unit (optional)").fill("p/kWh");
+  await check.check();
+  await button(p, "Check readings").click();
+  await button(p, "Create sensor").click();
+  expect((await calls(page, "create_source"))[0].entities[0]).toMatchObject({
+    pence: true,
+    unit: "GBP/kWh",
+  });
+});
+
+test("choose word matching and repeated hour rules", async ({ page }) => {
+  const p = await website(page, "Closed · Opens 9am");
+  await options(p);
+  await field(p, "Value type").selectOption("binary");
+  await field(p, "Match words by").selectOption("prefix");
+  await expect
+    .poll(async () => (await calls(page, "preview_value")).at(-1)?.entity.word_match)
+    .toBe("prefix");
+  await field(p, "Value type").selectOption("timestamp");
+  await field(p, "Repeated hour when clocks change").selectOption("second");
+  await button(p, "Check readings").click();
+  await button(p, "Create sensor").click();
+  expect((await calls(page, "create_source"))[0].entities[0].repeated_hour).toBe("second");
+});
+
+test("save a pending selection or discard it explicitly", async ({ page }) => {
+  const p = await mount(page, {
+    config: {
+      source_type: "scrape",
+      entities: [{ key: "current", name: "Now", selector: ".now", value_type: "text" }],
+    },
+  });
+  await button(p.locator(".source-card").first(), "Edit").click();
+  await button(p, "Look for hidden data").click();
+  await expect(button(p, "Save changes")).toBeDisabled();
+  await button(p, "Discard selected reading").click();
+  await expect(button(p, "Save changes")).toBeEnabled();
+  await button(p, "Look for hidden data").click();
+  await field(p, "New sensor name").fill("Offer");
+  await button(p, "Save changes").click();
+  expect((await calls(page, "update_source"))[0].entities.map((e) => e.name)).toEqual(["Now", "Offer"]);
+});
+
+test("duplicate pending selections cannot be silently ignored", async ({ page }) => {
+  const p = await mount(page, {
+    config: {
+      source_type: "scrape",
+      entities: [
+        { key: "current", name: "Now", selector: "script", embedded_path: "/price", value_type: "text" },
+      ],
+    },
+  });
+  await button(p.locator(".source-card").first(), "Edit").click();
+  await button(p, "Look for hidden data").click();
+  await field(p, "New sensor name").fill("Offer");
+  await button(p, "Save changes").click();
+  await expect(p.locator(".save")).toContainText("already been added");
+  expect(await calls(page, "update_source")).toEqual([]);
+});
+
+test("show the next retry after rate limiting", async ({ page }) => {
+  const p = await mount(page);
+  await p.evaluate((el) => {
+    el.items[0].retry_at = new Date(Date.now() + 300000).toISOString();
+    el.requestUpdate();
+  });
+  const card = p.locator(".source-card").first();
+  await expect(card).toContainText("Rate limited");
+  await expect(button(card, "Refresh now")).toBeDisabled();
 });
