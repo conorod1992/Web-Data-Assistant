@@ -188,6 +188,7 @@ test("common units, price qualifiers and stored conversion choices", () => {
   assert.equal(infer({ preview: "Tue, 29 Dec 2026 14:30:00 GMT" }).value_type, "timestamp");
   assert.equal(numberExample({ number_format: "space_comma" }), "12 345,67");
   assert.deepEqual(numbersIn("Now 1 234,56, previously 2 345,67"), ["1 234,56", "2 345,67"]);
+  assert.deepEqual(numbersIn("Was 31p/kWh, now 25.3 p/kWh"), ["31p/kWh", "25.3 p/kWh"]);
   assert.match(advice("Unsafe redirect blocked"), /final address/);
   for (const [preview, unit] of [
     ["US$12.99", "USD"],

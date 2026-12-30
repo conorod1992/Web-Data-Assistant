@@ -228,7 +228,7 @@ def parse_number(value: Any, unit: str | None = None, fmt: str = "auto") -> int 
 
 
 _TOKEN = re.compile(
-    r"[-+−]?(?:(?:US\$|[£$€¥₹]|(?<![A-Za-z])(?:GBP|USD|EUR|INR|JPY))\s*[-+−]?)?(?:\d{1,3}(?:[ \u00a0\u202f]\d{3})+(?:[.,]\d+)?|\d+(?:[.,]\d+)*|[.,]\d+)(?:[eE][+-]?\d+)?(?:p(?=/|\b))?"
+    r"[-+−]?(?:(?:US\$|[£$€¥₹]|(?<![A-Za-z])(?:GBP|USD|EUR|INR|JPY))\s*[-+−]?)?(?:\d{1,3}(?:[ \u00a0\u202f]\d{3})+(?:[.,]\d+)?|\d+(?:[.,]\d+)*|[.,]\d+)(?:[eE][+-]?\d+)?(?:\s*p(?:/kWh)?(?![/\w]))?"
 )
 
 

@@ -84,6 +84,23 @@ def test_preserve_split_prices_in_search_and_polling(gap):
     ).values == {"p": 12.99}
 
 
+@pytest.mark.parametrize(
+    ("left", "right", "expected", "unit"),
+    [
+        ("£12 ", ".99", "£12.99", "GBP"),
+        ("£12", " .99", "£12.99", "GBP"),
+        ("£12. ", " 99", "£12.99", "GBP"),
+        ("€12,&nbsp;", "\n99", "€12,99", "EUR"),
+    ],
+)
+def test_price_padding_inside_tags(left, right, expected, unit):
+    page = f"<div><span>{left}</span>\n <b>{right}</b></div>"
+    (match,) = find_html_text_matches(page, expected)
+    assert match.text == expected
+    row = Entity("cost", "Cost", selector=match.selector, unit=unit)
+    assert extract_html_entities(page, [row]).values == {"cost": 12.99}
+
+
 def test_page_boundaries_and_hidden_content():
     page = '<div><header>Today</header><main>14</main><b hidden>secret</b><i style="display: none">old</i><em style="visibility:hidden">extra</em></div>'
     assert not find_html_text_matches(page, "secret")
@@ -103,8 +120,9 @@ def test_repeated_hour_and_rounding():
     assert extract_json_entities({"a": [10, 14, 19]}, [avg]).values == {"avg": 14.33}
 
 
-def test_preserve_text_and_reject_a_list_as_one_number():
-    html = "<p>Dec 29, 2026</p><b>21, 22</b><dl><dt>Price</dt><dd>12</dd></dl>"
+@pytest.mark.parametrize("gap", [" ", " <span></span> "])
+def test_preserve_text_and_reject_a_list_as_one_number(gap):
+    html = f"<p>Dec 29,{gap}2026</p><b>21,{gap}22</b><dl><dt>Price</dt><dd>12</dd></dl>"
     result = extract_html_entities(
         html,
         [
@@ -189,6 +207,12 @@ def test_unit_spacing_is_relaxed_only_during_lookup(page, query):
         ("number", "Only 1 234,56 remaining", {"number_index": 0}, 1234.56),
         ("number", "Was £14.99 now £12.99", {"number_index": 1, "unit": "GBP"}, 12.99),
         ("number", "1,234 reviews", {"number_format": "decimal_dot", "number_index": 0}, 1234),
+        (
+            "number",
+            "Was 31p/kWh, now 25.3 p/kWh",
+            {"number_index": 1, "unit": "GBP/kWh", "pence": True},
+            0.253,
+        ),
         ("number", "25.3 p/kWh", {"pence": True, "unit": "GBP/kWh"}, 0.253),
         ("number", "28.5p", {"pence": True, "unit": "GBP", "decimals": 3}, 0.285),
         ("binary", "  Open NOW ", {"on_words": ["Open now"]}, True),

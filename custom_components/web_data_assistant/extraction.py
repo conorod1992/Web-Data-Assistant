@@ -183,13 +183,24 @@ def _hidden(tag: Tag) -> bool:
 def _joined_text(chunks: list[str]) -> str:
     """Join fractional fragments across markup, never inside ordinary prose."""
     joined = []
+    previous = None
     for chunk in chunks:
-        if joined and re.match(r"^[.,]\d", chunk):
-            end = len(joined)
-            while end and not joined[end - 1].strip():
-                end -= 1
-            if end and joined[end - 1][-1].isdigit():
-                del joined[end:]
+        right = chunk.lstrip()
+        if not right:
+            joined.append(chunk)
+            continue
+        if previous is not None:
+            left = joined[previous].rstrip()
+            # Padding can sit inside either tag or in a separate text node.
+            # A trailing comma also separates dates and lists, so require a
+            # currency marker before treating that boundary as a decimal.
+            if (left[-1].isdigit() and re.match(r"[.,]\d", right)) or (
+                right[0].isdigit()
+                and (re.search(r"\d\.$", left) or re.search(r"[£€$¥₹]\s*[\d.,]+,$", left))
+            ):
+                joined[previous:] = [left]
+                chunk = right
+        previous = len(joined)
         joined.append(chunk)
     return _normalise_text("".join(joined))
 
